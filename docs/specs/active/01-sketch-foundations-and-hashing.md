@@ -55,10 +55,10 @@ substrate the estimators are measured against.
 2. WHEN `HashQuality.avalanche(hasher, trials)` flips a single input bit across at least 100,000 random inputs, THE SYSTEM SHALL report a mean output-bit flip probability within [0.49, 0.51] for each of the 64 output bits.
 3. WHEN `HashQuality.chiSquare(hasher, n, buckets)` distributes n ≥ 1,000,000 distinct keys into `buckets` bins by hash, THE SYSTEM SHALL report a reduced χ² statistic within [0.90, 1.10] of 1.0.
 4. WHEN a `StreamSource` is constructed with seed `s` and asked for `n` elements twice, THE SYSTEM SHALL emit byte-identical element sequences on both runs (replayability).
-5. WHEN a `ZipfianStream` with skew `θ` and universe `U` emits `n` elements, THE SYSTEM SHALL produce a rank-frequency distribution whose top-1 relative frequency is within 5% of the theoretical Zipf mass 1/(H_{U,θ}) for `θ` in {0.8, 1.0, 1.2}.
+5. WHEN a `ZipfianStream` with skew `θ` and universe `U` emits `n >= 10_000` (and `n >= 100 * U` for small universes) elements, THE SYSTEM SHALL produce a rank-frequency distribution whose top-1 relative frequency is within 5% of the theoretical Zipf mass 1/(H_{U,θ}) for `θ` in {0.8, 1.0, 1.2} across ≥ 95% of seeded trials (e.g., 100 trials).
 6. WHEN `CardinalityOracle.distinctCount()` is queried after ingesting a stream, THE SYSTEM SHALL return the exact count of distinct elements (matching a reference `HashSet.size()`).
 7. WHEN `FrequencyOracle.count(key)` is queried, THE SYSTEM SHALL return the exact number of times `key` was ingested, and `totalMass()` SHALL equal the total element count N.
-8. WHEN `QuantileOracle.quantile(q)` is queried for q ∈ [0,1] after ingesting values, THE SYSTEM SHALL return the exact value at rank ⌈q·n⌉ from a fully sorted copy of the ingested data.
+8. WHEN `QuantileOracle.quantile(q)` is queried for q ∈ [0,1] after ingesting values, THE SYSTEM SHALL return the exact value at rank ⌈q·n⌉ from a fully sorted copy of the ingested data, and `QuantileOracle.cdf(x)` SHALL return `(count of ingested values <= x) / (double) n` (inclusive of ties).
 9. WHEN any `Sketch` receives `add(byte[])`, THE SYSTEM SHALL route the input through an injected `Hasher` rather than `Object.hashCode()`, so that hash strategy is swappable without changing sketch code.
 10. WHEN a `StreamSource` is asked for a `long`-typed universe larger than `Integer.MAX_VALUE`, THE SYSTEM SHALL still emit keys without integer overflow in index arithmetic.
 
@@ -74,7 +74,7 @@ substrate the estimators are measured against.
 - **AC1 (R1):** `Murmur3_128` and `XxHash64` produce identical `hash64` and `hash128` outputs across repeated calls on empty, 1-byte, unaligned-tail (1–7 bytes), and multi-block inputs.
 - **AC2 (R2–R3):** `HashQuality.avalanche(..., 100_000)` reports every output bit's flip probability in `[0.49, 0.51]` and `HashQuality.chiSquare(..., 1_000_000, 1024)` reports reduced $\chi^2 \in [0.90, 1.10]$ for both hashers, while `Object.hashCode()` fails the avalanche check as a negative control.
 - **AC3 (R4–R5, R10):** Replaying any `StreamSource` twice with the same seed yields byte-identical sequences; `ZipfianStream` top-1 relative frequency is within 5% of $1/H_{U,\theta}$ for $\theta \in \{0.8, 1.0, 1.2\}$; universes up to `Long.MAX_VALUE` emit in $O(1)$ space without $O(U)$ precomputation or overflow.
-- **AC4 (R6–R8):** `CardinalityOracle`, `FrequencyOracle`, and `QuantileOracle` match `HashSet`, `HashMap`, and exact `⌈q·n⌉` sorted-array rank on all test streams, including `q = 0.0` and `q = 1.0` boundaries.
+- **AC4 (R6–R8):** `CardinalityOracle`, `FrequencyOracle`, and `QuantileOracle` match `HashSet`, `HashMap`, exact `⌈q·n⌉` sorted-array rank, and tie-inclusive `cdf(x)` on all test streams, including `q = 0.0` and `q = 1.0` boundaries.
 - **AC5 (R9):** Swapping the injected `Hasher` on a test `Sketch` changes its hash routing without modifying sketch code.
 - **AC6 (FM1–FM6):** All invalid arguments, null inputs, and empty-quantile queries fail closed with the specified exceptions, and empty-slice hashing is deterministic.
 
@@ -159,7 +159,7 @@ package dev.samhb.sketches.oracle;
 
 public final class CardinalityOracle { void add(byte[] k); long distinctCount(); }   // HashSet
 public final class FrequencyOracle   { void add(byte[] k); long count(byte[] k); long totalMass(); } // HashMap
-public final class QuantileOracle    { void add(double v); double quantile(double q); } // sorted array
+public final class QuantileOracle    { void add(double v); double quantile(double q); double cdf(double x); } // sorted array
 ```
 
 Data-structure choices: `Murmur3_128` implements the x64 128-bit variant (two 64-bit lanes,

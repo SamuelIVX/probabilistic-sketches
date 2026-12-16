@@ -68,10 +68,10 @@ the harness emits; the sketches themselves are pure Java with primitive-array in
 
 For every sketch there is at least one plot where the **empirical error curve overlays the
 theoretical prediction** within the trial-count noise band — matching each prediction to the right
-empirical statistic: HLL's 1.04/√m is a *standard error*, so it overlays the empirical standard
+empirical statistic: HLL's 1.04/√m is a *standard error* in the HLL regime (while low-occupancy cells follow linear-counting variance), so it overlays the empirical standard
 deviation of relative error (HLL is unbiased; its mean error is ≈0); CMS's ε·N is a one-sided
-*worst-case over-count bound*, so the plot shows ≥(1−δ) of queries falling under it; Cuckoo's
-ε ≈ 2b/2^f overlays the measured false-positive rate; t-digest has no closed-form scalar bound and
+*worst-case over-count bound*, so the plot verifies per tested key across ≥100 seeded sketches that ≥(1−δ) of trials fall under it; Cuckoo's
+load-aware ε(α) ≈ 2bα/2^f (reducing to 2b/2^f at full load) overlays the measured false-positive rate; t-digest has no closed-form scalar bound and
 is checked against the exact-quantile tolerance. Each is accompanied by a memory-vs-exact and
 throughput-vs-exact table. The overlay of measured on predicted — with an honest variance band,
 not a single lucky trial — is the repo's evidence artifact.

@@ -44,10 +44,10 @@ small-cardinality regime is a headline plot the harness (06) will produce.
 2. WHEN `estimateCardinality()` is called with all registers in the mid-range, THE SYSTEM SHALL return the raw HLL estimate E = α_m · m² / Σ 2^(−register[j]).
 3. WHEN the raw estimate E ≤ 2.5·m and at least one register is zero, THE SYSTEM SHALL instead return the linear-counting estimate m·ln(m/V), where V is the count of zero registers.
 4. WHEN `p` is chosen in the supported range 4 ≤ p ≤ 18, THE SYSTEM SHALL allocate exactly m = 2^p registers and report `sizeInBytes()` proportional to m.
-5. WHEN cardinality is measured over ≥100 seeded trials at a fixed true cardinality, THE SYSTEM SHALL exhibit a relative-error standard deviation within ±15% of the predicted standard error 1.04/√m (e.g. ≈3.25% at m=1024, ≈0.81% at m=16384).
+5. WHEN cardinality is measured over ≥100 seeded trials at a fixed true cardinality in the HLL regime (raw estimate E > 2.5·m or zero registers V = 0), THE SYSTEM SHALL exhibit a relative-error standard deviation within ±15% of the predicted standard error 1.04/√m (e.g. ≈3.25% at m=1024, ≈0.81% at m=16384); in the low-occupancy linear-counting regime (E ≤ 2.5·m and V > 0), variance follows linear counting.
 6. WHEN `HllPlusPlus` is used, THE SYSTEM SHALL hash to 64 bits and SHALL NOT apply any large-range (2^32) correction, because 64-bit hashing removes the collision regime the correction addressed.
 7. WHEN `HllPlusPlus` produces a raw estimate within the empirically-biased small-to-mid range, THE SYSTEM SHALL subtract the interpolated bias from the Heule 2013 bias table for the matching `p`.
-8. WHEN true cardinality ranges from 10 to 10^7, THE SYSTEM SHALL keep HLL++ relative error under 5% across the whole range for p ≥ 12.
+8. WHEN true cardinality ranges from 10 to 10^7 on uniform/independent keys under a strong 64-bit `Hasher`, THE SYSTEM SHALL keep HLL++ relative error under 5% for p ≥ 12 across ≥ 95% of seeded trials (e.g., ≥ 100 trials per cardinality).
 9. WHEN the same stream is estimated by the original HLL and by HLL++, THE SYSTEM SHALL expose both estimates so the harness can plot the original estimator's small-range bias against HLL++ correcting it.
 10. WHEN the 6-bit packed register backend is enabled, THE SYSTEM SHALL return, for every register index, the identical value the `byte[]` backend returns for the same input stream (packed/unpacked equivalence).
 11. WHEN `HyperLogLog.of(p, "BYTE", hasher)` or `HyperLogLog.of(p, "PACKED", hasher)` is called, THE SYSTEM SHALL return an instance backed by `byte[]` registers or 6-bit-packed `long[]` registers respectively, and both SHALL expose identical `estimateCardinality()` results for the same stream (the backend is a pure optimization selected via this factory).
@@ -83,17 +83,24 @@ public class HyperLogLog implements CardinalitySketch {
     /** backend ∈ {"BYTE","PACKED"}: "BYTE" -> byte[m] registers; "PACKED" -> 6-bit long[] registers. */
     public static HyperLogLog of(int p, String backend, Hasher hasher);
 
+    protected int getRegister(int idx) { return registers[idx] & 0xFF; }
+    protected void setRegister(int idx, int rho) { registers[idx] = (byte) rho; }
+
     @Override public void add(byte[] key) {
         long h  = hasher.hash64(key, 0, key.length);
         int  idx = (int) (h >>> (64 - p));                 // top p bits -> register
         long w   = (h << p) | (1L << (p - 1));             // remaining bits, guard low bit
         int  rho = Long.numberOfLeadingZeros(w) + 1;       // leading-zero count on 64-bit word
-        if (rho > registers[idx]) registers[idx] = (byte) rho;
+        if (rho > getRegister(idx)) setRegister(idx, rho);
     }
 
     @Override public double estimateCardinality() {
         double sum = 0; int zeros = 0;
-        for (byte r : registers) { sum += 1.0 / (1L << r); if (r == 0) zeros++; }
+        for (int j = 0; j < m; j++) {
+            int r = getRegister(j);
+            sum += 1.0 / (1L << r);
+            if (r == 0) zeros++;
+        }
         double e = Alpha.forM(m) * m * m / sum;            // R2
         if (e <= 2.5 * m && zeros != 0)                    // R3
             return LinearCounting.estimate(m, zeros);

@@ -44,16 +44,16 @@ harness (06) verifies both.
 10. WHEN the number of buckets nb is set, THE SYSTEM SHALL round nb up to a power of two so the XOR-based alternate-bucket computation stays within range.
 
 ## Failure Modes & Edge Cases
-1. WHEN `CuckooParams.forFalsePositiveRate(epsilon, b)` is called with `epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon)` or `b <= 0`, THE SYSTEM SHALL throw `IllegalArgumentException`.
+1. WHEN `CuckooParams.forFalsePositiveRate(epsilon, b)` is called with `epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon)` or `b <= 0` or when the derived `f = ⌈log2(2b/ε)⌉` exceeds `31` bits (the `int` fingerprint bound), THE SYSTEM SHALL throw `IllegalArgumentException`.
 2. WHEN `CuckooFilter` is constructed with `capacity <= 0`, `params == null`, or `hasher == null`, or when `add`/`mightContain`/`delete` receives `null`, THE SYSTEM SHALL throw `IllegalArgumentException` or `NullPointerException`.
 3. WHEN `fingerprint(key)` masks down to `0`, THE SYSTEM SHALL force it non-zero (e.g. `fp == 0 ? 1 : fp`) so an inserted item is never indistinguishable from an empty slot.
-4. WHEN `delete(key)` is called for an absent key or on an empty filter, THE SYSTEM SHALL return `false` without modifying any bucket or decrementing `inserted`.
+4. WHEN `delete(key)` is called on an empty filter or for a non-colliding absent key, THE SYSTEM SHALL return `false` without modifying any bucket or decrementing `inserted` (callers MUST only invoke `delete` on keys known to be present, since a colliding absent key cannot be distinguished from a stored fingerprint).
 5. WHEN `add(key)` hits `MAX_KICKS` without finding a free slot, THE SYSTEM SHALL throw `InsertionFailure(loadFactor())` and preserve all previously inserted keys (zero false negatives on existing keys).
 
 ## Acceptance Criteria
 - **AC1 (R1, R10):** `CuckooParams.forFalsePositiveRate(epsilon, b)` computes $f = \lceil \log_2(2b/\varepsilon) \rceil$ and `nb` rounds up to a power of two.
 - **AC2 (R2–R4, R9):** `i2 = i1 ^ index(fpBytes(fp))` is involutive, eviction relocates up to `MAX_KICKS = 500`, and `InsertionFailure` reports failure load without losing existing keys.
-- **AC3 (R5–R6):** Zero false negatives across all inserted-and-not-deleted keys; `delete(key)` removes at most one matching fingerprint and preserves duplicate/other keys.
+- **AC3 (R5–R6):** Zero false negatives across all inserted-and-not-deleted keys (assuming `delete(key)` is only called on keys known to be present); `delete(key)` removes at most one matching fingerprint, decrements `inserted`, and preserves duplicate/other keys.
 - **AC4 (R7–R8):** Across $f \in \{8, 12, 16\}$ at $b = 4$, measured FP-rate on $10^6$ queries is within $\pm 20\%$ of $2b / 2^f$, and achievable load factor before failure is $\ge 0.90$.
 - **AC5 (FM1–FM5):** Invalid parameters and `null` keys fail closed; `fp == 0` is prevented; `delete` on absent keys returns `false`.
 
@@ -63,7 +63,11 @@ package dev.samhb.sketches.cuckoo;
 
 public record CuckooParams(int fingerprintBits, int bucketSize) {
     public static CuckooParams forFalsePositiveRate(double epsilon, int b) {
-        int f = (int) Math.ceil(Math.log((2.0 * b) / epsilon) / Math.log(2)); // R1
+        if (epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon) || b <= 0) {
+            throw new IllegalArgumentException("epsilon must be in (0, 1) and b > 0");
+        }
+        int f = Math.max(1, (int) Math.ceil(Math.log((2.0 * b) / epsilon) / Math.log(2))); // R1
+        if (f > 31) throw new IllegalArgumentException("fingerprintBits > 31 unsupported: " + f);
         return new CuckooParams(f, b);
     }
     public double predictedFpRate() { return (2.0 * bucketSize) / (1L << fingerprintBits); }
@@ -75,6 +79,7 @@ public final class CuckooFilter implements MembershipFilter {
     private final int fBits;
     private final FingerprintTable table;
     private final Hasher hasher;
+    private final java.util.Random rng; // seeded from evictionSeed (or default)
     private long inserted;
     private static final int MAX_KICKS = 500;
 
@@ -86,11 +91,21 @@ public final class CuckooFilter implements MembershipFilter {
         int i1 = index(key);
         int i2 = i1 ^ index(fpBytes(fp));                       // R2, R9
         if (table.tryInsert(i1, fp) || table.tryInsert(i2, fp)) { inserted++; return; }
-        int i = ThreadLocalRandom.current().nextBoolean() ? i1 : i2;
+        int i = rng.nextBoolean() ? i1 : i2;
+        int[] kickBuckets = new int[MAX_KICKS];
+        int[] kickSlots   = new int[MAX_KICKS];
+        int[] kickOldFps  = new int[MAX_KICKS];
         for (int n = 0; n < MAX_KICKS; n++) {                   // R3
-            fp = table.swapRandom(i, fp);
+            int slot = rng.nextInt(b);
+            kickBuckets[n] = i;
+            kickSlots[n]   = slot;
+            kickOldFps[n]  = table.getSlot(i, slot);
+            fp = table.swapSlot(i, slot, fp);
             i  = i ^ index(fpBytes(fp));                        // alternate bucket (R9)
             if (table.tryInsert(i, fp)) { inserted++; return; }
+        }
+        for (int n = MAX_KICKS - 1; n >= 0; n--) {              // R4: rollback chain before failing
+            table.setSlot(kickBuckets[n], kickSlots[n], kickOldFps[n]);
         }
         throw new InsertionFailure(loadFactor());               // R4
     }
@@ -100,9 +115,13 @@ public final class CuckooFilter implements MembershipFilter {
         return table.contains(i1, fp) || table.contains(i2, fp);
     }
 
-    @Override public boolean delete(byte[] key) {               // R6
+    @Override public boolean delete(byte[] key) {               // R6 (known-present keys only)
         int fp = fingerprint(key), i1 = index(key), i2 = i1 ^ index(fpBytes(fp));
-        return table.removeOne(i1, fp) || table.removeOne(i2, fp);
+        if (table.removeOne(i1, fp) || table.removeOne(i2, fp)) {
+            inserted--;
+            return true;
+        }
+        return false;
     }
 
     public double loadFactor() { return (double) inserted / ((long) nb * b); }
@@ -113,7 +132,9 @@ public final class FingerprintTable {
     boolean tryInsert(int bucket, int fp);
     boolean contains(int bucket, int fp);
     boolean removeOne(int bucket, int fp);
-    int     swapRandom(int bucket, int fp);   // returns evicted fingerprint
+    int     getSlot(int bucket, int slot);
+    void    setSlot(int bucket, int slot, int fp);
+    int     swapSlot(int bucket, int slot, int fp); // returns evicted fingerprint
 }
 ```
 `index(...)` reduces a 64-bit hash to `[0, nb)` via mask (R10). Fingerprint is the low `fBits` of

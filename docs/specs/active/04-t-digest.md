@@ -28,7 +28,7 @@ verifies against the exact sorted-array oracle.
 - No serialization/wire format beyond in-memory merge.
 
 ## Invariants
-1. Centroid means are strictly sorted in ascending order after any flush/merge, and every centroid has strictly positive weight (`weight > 0`).
+1. Centroid means are sorted in non-decreasing order after any flush/merge (equal means are permitted when high-multiplicity values must split across adjacent centroids to respect the scale bound), and every centroid has strictly positive weight (`weight > 0`).
 2. `totalWeight` equals the exact sum of all buffered sample weights plus all merged centroid weights (no mass is lost or duplicated on flush or `merge`).
 3. Every merged centroid respects the active scale-function bound $k(q_{\text{right}}) - k(q_{\text{left}}) \le 1$, except for (a) single-point clusters whose individual weight forces a singleton, and (b) equal-valued streams where all samples collapse into a single centroid (R10).
 4. `cdf(x)` is monotonically non-decreasing in `x` with range `[0.0, 1.0]`, and `quantile(q)` is monotonically non-decreasing in `q` with `quantile(0.0) == min` and `quantile(1.0) == max`.

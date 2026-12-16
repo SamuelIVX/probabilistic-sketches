@@ -36,18 +36,18 @@ error formula each structure is checked against.
 
 ## Invariants
 1. Every `(config, trial)` cell receives a deterministic, distinct seed derived from the base seed (including the `CuckooFilter(..., evictionSeed)` RNG); re-running `HarnessMain` with the same base seed yields byte-identical deterministic CSV columns (excluding `wallclock_ns`, which measures host runtime).
-2. All four CSVs share the exact schema `sketch,config,seed,trial,predicted_error,measured_error,size_bytes,exact_size_bytes,wallclock_ns`.
+2. All four CSVs share the exact schema `sketch,config,seed,trial,predicted_error,measured_error,failure_load,size_bytes,exact_size_bytes,ops_count,wallclock_ns,exact_wallclock_ns` (with `failure_load` set to `NaN` for non-Cuckoo sweeps and `predicted_error` set to `NaN` for t-digest, which compares against the histogram baseline).
 3. Every plot script renders a variance band (mean/median + spread from the trial population) alongside the theoretical prediction—never a bare single-trial line.
 4. The harness consumes only public sketch and oracle APIs without mutating sketch internals.
 
 ## Requirements
 1. WHEN a sweep runs, THE SYSTEM SHALL execute every (configuration, trial) cell with a distinct, recorded seed, and re-running the sweep with the same base seed SHALL reproduce byte-identical deterministic CSV columns (excluding `wallclock_ns`).
 2. WHEN the HLL sweep runs, THE SYSTEM SHALL sweep precision p over {4,6,8,10,12,14,16} (m = 2^p from 16 to 65536) crossed with true cardinalities {10^2,10^3,10^4,10^5,10^6,10^7}, at ≥1000 trials per cell, and record relative error per trial.
-3. WHEN the HLL sweep is plotted, THE SYSTEM SHALL overlay the empirical **standard deviation of relative error** (with a trial-count/bootstrap noise band) against the predicted standard-error curve **1.04/√m** — HLL is unbiased, so its *mean* relative error is ≈0 while 1.04/√m is the *spread*, and the two must not be conflated — and the predicted curve SHALL fall within the empirical noise band (equivalently, empirical σ within ±15% of 1.04/√m, per spec 02 R5) across the sweep.
-4. WHEN the CMS sweep runs, THE SYSTEM SHALL sweep (ε, δ) over ε ∈ {0.1, 0.01, 0.001} and δ ∈ {0.1, 0.01} (deriving w=⌈e/ε⌉, d=⌈ln(1/δ)⌉) on Zipfian streams (θ ∈ {0.8,1.0,1.2}) of total mass N=10^6, at ≥100 trials per cell, recording per-key over-count.
-5. WHEN the CMS sweep is plotted, THE SYSTEM SHALL show that at least a (1−δ) fraction of point queries have over-count ≤ the predicted bound **ε·N**, plotting empirical over-count distribution against the ε·N line.
-6. WHEN the Cuckoo sweep runs, THE SYSTEM SHALL sweep fingerprint length f ∈ {8,12,16} and bucket size b=4 across load factors from 0.5 to failure, recording measured false-positive rate and the load factor at insertion failure, at ≥100 trials per cell.
-7. WHEN the Cuckoo sweep is plotted, THE SYSTEM SHALL overlay measured FP-rate against the predicted **ε ≈ 2b/2^f** curve and plot achievable load factor vs f.
+3. WHEN the HLL sweep is plotted, THE SYSTEM SHALL overlay the empirical **standard deviation of relative error** (with a trial-count/bootstrap noise band) against the predicted standard-error curve **1.04/√m** in the HLL regime (and occupancy-aware linear-counting standard error $\approx 1/\sqrt{2m}$ in the low-occupancy regime such as $p=16, n=100$) — HLL is unbiased, so its *mean* relative error is ≈0 while 1.04/√m is the *spread*, and the two must not be conflated — and the predicted curve SHALL fall within the empirical noise band (equivalently, empirical σ within ±15% of the applicable prediction) across the sweep.
+4. WHEN the CMS sweep runs, THE SYSTEM SHALL sweep (ε, δ) over ε ∈ {0.1, 0.01, 0.001} and δ ∈ {0.1, 0.01} (deriving w=⌈e/ε⌉, d=⌈ln(1/δ)⌉) on Zipfian streams (θ ∈ {0.8,1.0,1.2}) of total mass N=10^6, at ≥100 independently seeded sketches per cell, recording one row per `(config, trial, queried_key)` to preserve per-key over-count distributions.
+5. WHEN the CMS sweep is plotted, THE SYSTEM SHALL verify per tested key across the ≥100 independently seeded sketches that at least a (1−δ) fraction of trials for that key have over-count ≤ the predicted bound **ε·N**, plotting empirical over-count distribution against the ε·N line.
+6. WHEN the Cuckoo sweep runs, THE SYSTEM SHALL sweep fingerprint length f ∈ {8,12,16} and bucket size b=4 across load factors α from 0.5 to failure, recording measured false-positive rate and the load factor at insertion failure, at ≥100 trials per cell.
+7. WHEN the Cuckoo sweep is plotted, THE SYSTEM SHALL overlay measured FP-rate against the load-aware predicted curve **ε(α) ≈ 2bα/2^f** (which reduces to $2b/2^f$ at full load $\alpha \to 1$) and plot achievable load factor vs f.
 8. WHEN the t-digest sweep runs, THE SYSTEM SHALL sweep compression δ ∈ {50,100,200,500} across stream distributions {Gaussian, log-normal, Pareto} of ≥10^6 samples, at ≥100 trials per cell, recording quantile error at {p50,p90,p99,p999} against the exact `QuantileOracle`.
 9. WHEN the t-digest sweep is plotted, THE SYSTEM SHALL show quantile error shrinking toward the tails (p999 tighter than p50) and beating an equal-memory fixed-bucket histogram, with error measured in rank space as `|exactCdf(estimated) - q|` against the exact `QuantileOracle` since t-digest has no closed-form scalar bound.
 10. WHEN every sweep completes, THE SYSTEM SHALL emit, per sketch, a memory-vs-exact table (sketch `sizeInBytes()` vs the oracle's exact footprint) and a coarse throughput-vs-exact column, and the plots SHALL render the empirical curve **overlaying** the predicted curve for all four sketches.
@@ -60,10 +60,10 @@ error formula each structure is checked against.
 4. WHEN `exactSizeBytes` or `wallClockNanos` is recorded, THE SYSTEM SHALL report positive values (clamping zero-nanosecond clock granularity only as recorded, never fabricating negative durations).
 
 ## Acceptance Criteria
-- **AC1 (R1, R10):** Running `HarnessMain` twice with the same base seed produces byte-identical CSVs across all deterministic columns (`sketch,config,seed,trial,predicted_error,measured_error,size_bytes,exact_size_bytes`), while `wallclock_ns` records non-negative elapsed time separately from the determinism check.
+- **AC1 (R1, R10):** Running `HarnessMain` twice with the same base seed produces byte-identical CSVs across all deterministic columns (`sketch,config,seed,trial,predicted_error,measured_error,failure_load,size_bytes,exact_size_bytes,ops_count`), while `wallclock_ns` and `exact_wallclock_ns` record non-negative elapsed times for throughput comparison separately from the determinism check.
 - **AC2 (R2–R3):** HLL sweep runs $p \in \{4,6,8,10,12,14,16\} \times \{10^2..10^7\}$ at $\ge 1000$ trials/cell; `plot_hll.py` overlays empirical $\sigma$ within $\pm 15\%$ of $1.04/\sqrt{m}$ in the HLL regime (and uses occupancy-aware linear-counting prediction $\approx 1/\sqrt{2m}$ in the low-occupancy regime such as $p=16, n=100$).
-- **AC3 (R4–R5):** CMS sweep runs $(\varepsilon, \delta) \times \theta \in \{0.8, 1.0, 1.2\}$ at $\ge 100$ trials/cell and verifies $\ge (1 - \delta)$ queries have over-count $\le \varepsilon \cdot N$.
-- **AC4 (R6–R7):** Cuckoo sweep runs $f \in \{8, 12, 16\}$ at $b=4$ ($\ge 100$ trials/cell) and overlays measured FP-rate against $2b / 2^f$ plus failure load factor.
+- **AC3 (R4–R5):** CMS sweep runs $(\varepsilon, \delta) \times \theta \in \{0.8, 1.0, 1.2\}$ at $\ge 100$ independently seeded sketches/cell, emits per-key rows, and verifies per tested key that $\ge (1 - \delta)$ of trials have over-count $\le \varepsilon \cdot N$.
+- **AC4 (R6–R7):** Cuckoo sweep runs $f \in \{8, 12, 16\}$ at $b=4$ ($\ge 100$ trials/cell) and overlays measured FP-rate against the load-aware prediction $\varepsilon(\alpha) \approx 2b\alpha / 2^f$ plus `failure_load`.
 - **AC5 (R8–R9, R11):** t-digest sweep runs $\delta \in \{50, 100, 200, 500\}$ across Gaussian/log-normal/Pareto ($\ge 100$ trials/cell), measures rank error `|exactCdf(estimated) - q|` showing tail error beating an equal-memory histogram, and all plots render variance bands.
 - **AC6 (FM1–FM4):** Invalid paths/trial counts and malformed CSVs fail closed; Cuckoo `InsertionFailure` is captured per-trial without aborting the sweep.
 
@@ -80,8 +80,9 @@ public interface Sweep {
 
 public record TrialResult(
     String sketch, String config, long seed, int trial,
-    double predictedError, double measuredError,
-    long sizeBytes, long exactSizeBytes, double wallClockNanos) {}
+    double predictedError, double measuredError, double failureLoad,
+    long sizeBytes, long exactSizeBytes, long opsCount,
+    double wallClockNanos, double exactWallClockNanos) {}
 
 public final class CsvWriter implements AutoCloseable {
     void header(String... cols);
@@ -107,7 +108,7 @@ public final class CmsSweep implements Sweep {
 public final class CuckooSweep implements Sweep {
     static final int[] F   = {8,12,16};   static final int B = 4;           // R6
     static final int   TRIALS = 100;
-    // predictedFp(f) = (2.0*B) / (1L<<f)                                  // R7
+    // predictedFp(f, alpha) = (2.0 * B * alpha) / (1L << f)                  // R7
 }
 
 public final class TDigestSweep implements Sweep {
@@ -115,12 +116,13 @@ public final class TDigestSweep implements Sweep {
     static final String[] DISTS = {"gaussian","lognormal","pareto"};
     static final double[] QUANTILES = {0.50,0.90,0.99,0.999};
     static final int      TRIALS = 100;
-    // no closed-form scalar bound: predicted = requested quantile q,           // R9
-    // error = |exactCdf(estimated) - q| (rank error), compared to histogram baseline
+    // no closed-form scalar bound: predictedError = Double.NaN,            // R9
+    // measuredError = |exactCdf(estimated) - q| (rank error), compared against
+    // equal-memory histogram rank error emitted in a companion baseline series
 }
 ```
 CSV columns (uniform across sweeps): `sketch,config,seed,trial,predicted_error,measured_error,
-size_bytes,exact_size_bytes,wallclock_ns`. Python `plot_common.py` provides `overlay(df,
+failure_load,size_bytes,exact_size_bytes,ops_count,wallclock_ns,exact_wallclock_ns`. Python `plot_common.py` provides `overlay(df,
 predicted_col, measured_col)` drawing the mean line + ±1σ shaded band + the predicted curve on one
 axis. `HarnessMain` runs all four sweeps and writes `results/<sketch>.csv`; the plot scripts read
 those and write `results/<sketch>.png`.

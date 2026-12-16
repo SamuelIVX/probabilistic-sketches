@@ -41,7 +41,7 @@ spec's backend selector.
 1. All `@Benchmark` methods consume results via `Blackhole` (or return a non-trivial value) and pull inputs from pre-allocated `@State` fields so dead-code elimination and constant-folding are prevented.
 2. Setup and input generation occur exclusively in `@Setup` methods, never inside timed `@Benchmark` methods.
 3. Exact baseline benchmarks (`ExactBaselineBenchmark`) process the exact same `UniformStream`/`ZipfianStream` workload sizes as the corresponding sketch benchmarks.
-4. Optimized backends (`PACKED` HLL, `INT` CMS) never alter observable estimation semantics relative to their reference backends (`BYTE` HLL, `LONG` CMS).
+4. Optimized backends (`PACKED` HLL, `INT` CMS) never alter observable estimation semantics relative to their reference backends (`BYTE` HLL, `LONG` CMS) within their supported counter range (`<= Integer.MAX_VALUE` for `INT` CMS).
 
 ## Requirements
 1. WHEN a throughput benchmark runs, THE SYSTEM SHALL use ≥5 warmup iterations and ≥5 measurement iterations so the JIT has compiled the hot path before measurement.
@@ -52,7 +52,7 @@ spec's backend selector.
 6. WHEN memory is reported, THE SYSTEM SHALL record each sketch's `sizeInBytes()` and the exact baseline's measured retained size for a fixed workload, producing the memory-vs-exact ratio.
 7. WHEN the CMS benchmark runs, THE SYSTEM SHALL compare `long[][]` vs `int[][]` counter backends and plain vs conservative update throughput.
 8. WHEN the hash benchmark runs, THE SYSTEM SHALL report throughput of murmur3-128, xxHash64, and `Object.hashCode()`, documenting that the strong hashes are used despite any speed gap because weak hashing voids the error bounds (cross-referencing `01`).
-9. WHEN the Cuckoo lookup benchmark runs, THE SYSTEM SHALL measure `mightContain` throughput at load factors {0.5, 0.9} to expose eviction-chain cost near capacity.
+9. WHEN the Cuckoo benchmark runs, THE SYSTEM SHALL measure both `mightContain` and `add` (insertion) throughput at load factors {0.5, 0.9} to expose eviction-chain cost near capacity.
 10. WHEN any benchmark measures against the exact baseline, THE SYSTEM SHALL use the same input stream and workload size as the sketch so the comparison is apples-to-apples, and SHALL NOT time setup/allocation inside the measured method.
 
 ## Failure Modes & Edge Cases
@@ -64,7 +64,7 @@ spec's backend selector.
 ## Acceptance Criteria
 - **AC1 (R1–R3, R10):** All JMH benchmarks configure $\ge 5$ warmup and $\ge 5$ measurement iterations, feed non-constant `@State` keys, consume outputs via `Blackhole`/return, and exclude setup from timed methods.
 - **AC2 (R4–R5, R7):** `HllBenchmark` reports ops/sec for `BYTE` vs `PACKED` at $p \in \{12, 14\}$ after passing `PackedRegisterEquivalenceTest`; `CmsBenchmark` compares `LONG` vs `INT` and plain vs conservative update.
-- **AC3 (R6, R8–R9):** Memory probe emits non-zero retained sizes (`results/memory.csv`), `HashBenchmark` covers `Murmur3_128`, `XxHash64`, and `Object.hashCode()`, and `CuckooBenchmark` measures `mightContain` at load factors `{0.5, 0.9}`.
+- **AC3 (R6, R8–R9):** Memory probe emits non-zero retained sizes (`results/memory.csv`), `HashBenchmark` covers `Murmur3_128`, `XxHash64`, and `Object.hashCode()`, and `CuckooBenchmark` measures both `mightContain` and `add` at load factors `{0.5, 0.9}`.
 - **AC4 (FM1–FM4):** Smoke test executes all `@Benchmark` classes cleanly, and index wraparound handles arbitrary iteration counts without out-of-bounds errors.
 
 ## Design

@@ -46,7 +46,7 @@ probability ≥ 1−δ) is what the harness (06) verifies empirically.
 11. WHEN `CountMinSketch.of(dim, hasher, topK, "LONG")` or `CountMinSketch.of(dim, hasher, topK, "INT")` is called, THE SYSTEM SHALL return an instance backed by `long[][]` or compact `int[][]` counters respectively, and both SHALL return identical `estimateCount(key)` results on any stream whose per-cell counts stay within `int` range (the `INT` backend is a pure space optimization selected via this factory).
 
 ## Failure Modes & Edge Cases
-1. WHEN `CmsDimensions.of(epsilon, delta)` is called with `epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon)` or `delta <= 0.0 || delta >= 1.0 || Double.isNaN(delta)`, THE SYSTEM SHALL throw `IllegalArgumentException`.
+1. WHEN `CmsDimensions.of(epsilon, delta)` is called with `epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon)` or `delta <= 0.0 || delta >= 1.0 || Double.isNaN(delta)` or when `Math.ceil(Math.E / epsilon)` exceeds `1 << 30` (unsupported `int` power-of-two width), THE SYSTEM SHALL throw `IllegalArgumentException`.
 2. WHEN `topK < 0`, `hasher == null`, `dim == null`, `add(null)`, `estimateCount(null)`, or an unknown `backend` string is passed, THE SYSTEM SHALL throw `IllegalArgumentException` or `NullPointerException`.
 3. WHEN `topK == 0`, THE SYSTEM SHALL operate normally and return an empty list from `heavyHitters()`.
 4. WHEN `estimateCount(key)` is queried on an empty sketch or an unseen key, THE SYSTEM SHALL return `0` (empty) or a non-negative colliding estimate $\ge 0$.
@@ -66,8 +66,15 @@ package dev.samhb.sketches.cms;
 
 public record CmsDimensions(int width, int depth) {
     public static CmsDimensions of(double epsilon, double delta) {
-        int w = Integer.highestOneBit((int) Math.ceil(Math.E / epsilon) - 1) << 1; // next pow2 (R1,R10)
-        int d = (int) Math.ceil(Math.log(1.0 / delta));                             // R1
+        if (epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon)
+                || delta <= 0.0 || delta >= 1.0 || Double.isNaN(delta)) {
+            throw new IllegalArgumentException("epsilon and delta must be in (0, 1)");
+        }
+        double rawW = Math.ceil(Math.E / epsilon);
+        if (rawW > (1 << 30)) throw new IllegalArgumentException("epsilon too small for int width");
+        int ceilW = (int) rawW;
+        int w = (ceilW <= 1) ? 1 : Integer.highestOneBit(ceilW - 1) << 1; // next pow2 (R1,R10)
+        int d = Math.max(1, (int) Math.ceil(-Math.log(delta)));           // avoids 1.0/delta overflow
         return new CmsDimensions(w, d);
     }
 }
