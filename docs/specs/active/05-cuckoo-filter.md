@@ -38,7 +38,7 @@ harness (06) verifies both.
 4. WHEN the max-kick cap is reached, THE SYSTEM SHALL report insertion failure and record the load factor at which it occurred, without corrupting existing entries.
 5. WHEN `mightContain(key)` is queried, THE SYSTEM SHALL return true iff the key's fingerprint is present in either candidate bucket, and SHALL never return false for a key that was successfully inserted and not deleted (no false negatives).
 6. WHEN a key known to be present is deleted, THE SYSTEM SHALL remove exactly one matching fingerprint from a candidate bucket and subsequent `mightContain` for that key SHALL depend only on remaining duplicate fingerprints (callers MUST NOT invoke `delete` on absent keys because fingerprint/bucket collisions cannot be distinguished without exact state).
-7. WHEN 10^6 distinct keys are inserted and 10^6 never-inserted keys are queried, THE SYSTEM SHALL exhibit a measured false-positive rate within ±20% of the predicted 2b/2^f, across f ∈ {8,12,16} at b = 4.
+7. WHEN 10^6 distinct keys are inserted into a filter sized for target load α ∈ [0.85, 0.95] (or at recorded load α) and 10^6 never-inserted keys are queried, THE SYSTEM SHALL exhibit a measured false-positive rate within ±20% of the load-aware prediction 2bα/2^f, across f ∈ {8,12,16} at b = 4.
 8. WHEN insertions proceed, THE SYSTEM SHALL achieve a load factor of at least 0.90 before insertion failure at b = 4 (target ~0.95), and SHALL report the actual failure load.
 9. WHEN i2 is computed from i1 and the fingerprint, THE SYSTEM SHALL recover i1 from i2 by the same XOR (partial-key symmetry), so relocation needs only the stored fingerprint, not the original key.
 10. WHEN the number of buckets nb is set, THE SYSTEM SHALL round nb up to a power of two so the XOR-based alternate-bucket computation stays within range.
@@ -54,7 +54,7 @@ harness (06) verifies both.
 - **AC1 (R1, R10):** `CuckooParams.forFalsePositiveRate(epsilon, b)` computes $f = \lceil \log_2(2b/\varepsilon) \rceil$ and `nb` rounds up to a power of two.
 - **AC2 (R2–R4, R9):** `i2 = i1 ^ index(fpBytes(fp))` is involutive, eviction relocates up to `MAX_KICKS = 500`, and `InsertionFailure` reports failure load without losing existing keys.
 - **AC3 (R5–R6):** Zero false negatives across all inserted-and-not-deleted keys (assuming `delete(key)` is only called on keys known to be present); `delete(key)` removes at most one matching fingerprint, decrements `inserted`, and preserves duplicate/other keys.
-- **AC4 (R7–R8):** Across $f \in \{8, 12, 16\}$ at $b = 4$, measured FP-rate on $10^6$ queries is within $\pm 20\%$ of $2b / 2^f$, and achievable load factor before failure is $\ge 0.90$.
+- **AC4 (R7–R8):** Across $f \in \{8, 12, 16\}$ at $b = 4$ and recorded load $\alpha$ (e.g. $\alpha \in [0.85, 0.95]$), measured FP-rate on $10^6$ queries is within $\pm 20\%$ of $2b\alpha / 2^f$, and achievable load factor before failure is $\ge 0.90$.
 - **AC5 (FM1–FM5):** Invalid parameters and `null` keys fail closed; `fp == 0` is prevented; `delete` on absent keys returns `false`.
 
 ## Design
@@ -66,8 +66,11 @@ public record CuckooParams(int fingerprintBits, int bucketSize) {
         if (epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon) || b <= 0) {
             throw new IllegalArgumentException("epsilon must be in (0, 1) and b > 0");
         }
-        int f = Math.max(1, (int) Math.ceil(Math.log((2.0 * b) / epsilon) / Math.log(2))); // R1
-        if (f > 31) throw new IllegalArgumentException("fingerprintBits > 31 unsupported: " + f);
+        if ((2.0 * b) / (double) (1L << 31) > epsilon) {
+            throw new IllegalArgumentException("target epsilon requires > 31 fingerprint bits");
+        }
+        int f = Math.max(1, (int) Math.ceil(Math.log((2.0 * b) / epsilon) / Math.log(2) - 1e-12)); // R1
+        while (f < 31 && (2.0 * b) / (double) (1L << f) > epsilon) f++;
         return new CuckooParams(f, b);
     }
     public double predictedFpRate() { return (2.0 * bucketSize) / (1L << fingerprintBits); }
