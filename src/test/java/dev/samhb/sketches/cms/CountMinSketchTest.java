@@ -153,6 +153,21 @@ class CountMinSketchTest {
             assertEquals(longCms.estimateCount(LongCodec.toBytes(i)), intCms.estimateCount(LongCodec.toBytes(i)));
         }
 
+        // Real INT overflow test: saturate a later row cell and assert fail-closed atomicity
+        CountMinSketch overflowCms = CountMinSketch.of(new CmsDimensions(16, 4), h, 3, "INT");
+        byte[] targetKey = LongCodec.toBytes(999L);
+        long[] h128 = h.hash128(targetKey, 0, targetKey.length);
+        int row3Col = (int) (h128[0] + 3L * (h128[1] | 1L)) & 15;
+        overflowCms.setIntCellForTest(3, row3Col, Integer.MAX_VALUE);
+        assertThrows(ArithmeticException.class, () -> overflowCms.add(targetKey));
+        // Earlier rows must remain unmutated (0) and heavyHitters must remain empty
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 16; col++) {
+                assertEquals(0L, overflowCms.getCell(row, col));
+            }
+        }
+        assertTrue(overflowCms.heavyHitters().isEmpty());
+
         // Invalid params fail closed
         assertThrows(IllegalArgumentException.class, () -> CmsDimensions.of(0.0, 0.1));
         assertThrows(IllegalArgumentException.class, () -> CmsDimensions.of(1.0, 0.1));

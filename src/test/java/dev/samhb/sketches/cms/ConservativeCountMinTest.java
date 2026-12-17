@@ -61,5 +61,23 @@ class ConservativeCountMinTest {
                     longCms.estimateCount(LongCodec.toBytes(i)),
                     intCms.estimateCount(LongCodec.toBytes(i)));
         }
+
+        // Saturated non-minimum cell allows updates to smaller cells; saturated minimum rejects
+        ConservativeCountMin overflowCms = ConservativeCountMin.of(new CmsDimensions(16, 4), h, 2, "INT");
+        byte[] key = LongCodec.toBytes(77L);
+        long[] h128 = h.hash128(key, 0, key.length);
+        int col0 = (int) h128[0] & 15;
+        int col3 = (int) (h128[0] + 3L * (h128[1] | 1L)) & 15;
+        overflowCms.setIntCellForTest(3, col3, Integer.MAX_VALUE);
+        overflowCms.add(key);
+        assertEquals(1L, overflowCms.getCell(0, col0));
+        assertEquals(Integer.MAX_VALUE, overflowCms.getCell(3, col3));
+
+        for (int row = 0; row < 4; row++) {
+            int col = (int) (h128[0] + (long) row * (h128[1] | 1L)) & 15;
+            overflowCms.setIntCellForTest(row, col, Integer.MAX_VALUE);
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(
+                ArithmeticException.class, () -> overflowCms.add(key));
     }
 }

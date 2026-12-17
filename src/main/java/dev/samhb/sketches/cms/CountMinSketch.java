@@ -141,6 +141,10 @@ public class CountMinSketch implements FrequencySketch {
         return (backend == Backend.LONG) ? longTable[row][col] : intTable[row][col];
     }
 
+    final void setIntCellForTest(int row, int col, int value) {
+        intTable[row][col] = value;
+    }
+
     protected final long incrementCell(int row, int col) {
         if (backend == Backend.LONG) {
             return ++longTable[row][col];
