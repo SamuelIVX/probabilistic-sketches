@@ -1,0 +1,169 @@
+package dev.samhb.sketches.hll;
+
+import dev.samhb.sketches.core.CardinalitySketch;
+import dev.samhb.sketches.hashing.Hasher;
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * Flajolet et al. (2007) HyperLogLog cardinality estimator with selectable {@code BYTE} ({@code
+ * byte[m]}) and 6-bit {@code PACKED} ({@code long[]}) register backends.
+ */
+public class HyperLogLog implements CardinalitySketch {
+    public static final int MIN_P = 4;
+    public static final int MAX_P = 18;
+
+    /** Register storage backend. */
+    public enum Backend {
+        BYTE,
+        PACKED
+    }
+
+    protected final int p;
+    protected final int m;
+    protected final Hasher hasher;
+    private final Backend backend;
+    private final byte[] byteRegisters;
+    private final long[] packedRegisters;
+
+    /**
+     * Creates a HyperLogLog sketch using the default {@code BYTE} backend.
+     *
+     * @param p precision in {@code [4, 18]} ({@code m = 2^p} registers)
+     * @param hasher non-null 64-bit hasher
+     */
+    public HyperLogLog(int p, Hasher hasher) {
+        this(p, Backend.BYTE, hasher);
+    }
+
+    protected HyperLogLog(int p, Backend backend, Hasher hasher) {
+        if (p < MIN_P || p > MAX_P) {
+            throw new IllegalArgumentException("p must be in [4, 18]: " + p);
+        }
+        this.backend = Objects.requireNonNull(backend, "backend must not be null");
+        this.hasher = Objects.requireNonNull(hasher, "hasher must not be null");
+        this.p = p;
+        this.m = 1 << p;
+        if (backend == Backend.BYTE) {
+            this.byteRegisters = new byte[m];
+            this.packedRegisters = null;
+        } else {
+            this.byteRegisters = null;
+            int numLongs = (int) (((long) m * 6L + 63L) / 64L);
+            this.packedRegisters = new long[numLongs];
+        }
+    }
+
+    /**
+     * Factory selecting either {@code "BYTE"} or {@code "PACKED"} register storage.
+     *
+     * @param p precision in {@code [4, 18]}
+     * @param backend {@code "BYTE"} or {@code "PACKED"}
+     * @param hasher non-null 64-bit hasher
+     * @return configured {@link HyperLogLog} instance
+     */
+    public static HyperLogLog of(int p, String backend, Hasher hasher) {
+        return new HyperLogLog(p, parseBackend(backend), hasher);
+    }
+
+    protected static Backend parseBackend(String backend) {
+        Objects.requireNonNull(backend, "backend must not be null");
+        return switch (backend.toUpperCase(Locale.ROOT)) {
+            case "BYTE" -> Backend.BYTE;
+            case "PACKED" -> Backend.PACKED;
+            default -> throw new IllegalArgumentException("unknown backend: " + backend);
+        };
+    }
+
+    @Override
+    public void add(byte[] key) {
+        Objects.requireNonNull(key, "key must not be null");
+        long h = hasher.hash64(key, 0, key.length);
+        int idx = (int) (h >>> (64 - p));
+        long w = (h << p) | (1L << (p - 1));
+        int rho = Long.numberOfLeadingZeros(w) + 1;
+        if (rho > getRegister(idx)) {
+            setRegister(idx, rho);
+        }
+    }
+
+    @Override
+    public double estimateCardinality() {
+        double sum = 0.0;
+        int zeros = 0;
+        for (int j = 0; j < m; j++) {
+            int r = getRegister(j);
+            sum += 1.0 / (1L << r);
+            if (r == 0) {
+                zeros++;
+            }
+        }
+        double e = Alpha.forM(m) * m * m / sum;
+        if (e <= 2.5 * m && zeros != 0) {
+            return LinearCounting.estimate(m, zeros);
+        }
+        return e;
+    }
+
+    @Override
+    public long sizeInBytes() {
+        return (backend == Backend.BYTE)
+                ? (long) byteRegisters.length
+                : (long) packedRegisters.length * Long.BYTES;
+    }
+
+    /**
+     * Returns the register value at {@code idx} in {@code [0, m)}. Exposed for packed-vs-byte
+     * equivalence verification.
+     *
+     * @param idx register index in {@code [0, m)}
+     * @return stored register value
+     */
+    public int getRegister(int idx) {
+        Objects.checkIndex(idx, m);
+        if (backend == Backend.BYTE) {
+            return byteRegisters[idx] & 0xFF;
+        }
+        int bitOffset = idx * 6;
+        int wordIdx = bitOffset >>> 6;
+        int bitInWord = bitOffset & 63;
+        if (bitInWord <= 58) {
+            return (int) ((packedRegisters[wordIdx] >>> bitInWord) & 0x3FL);
+        }
+        int loBits = 64 - bitInWord;
+        long lo = packedRegisters[wordIdx] >>> bitInWord;
+        long hi = packedRegisters[wordIdx + 1] << loBits;
+        return (int) ((lo | hi) & 0x3FL);
+    }
+
+    protected void setRegister(int idx, int rho) {
+        if (backend == Backend.BYTE) {
+            byteRegisters[idx] = (byte) rho;
+            return;
+        }
+        int bitOffset = idx * 6;
+        int wordIdx = bitOffset >>> 6;
+        int bitInWord = bitOffset & 63;
+        long val = rho & 0x3FL;
+        if (bitInWord <= 58) {
+            long mask = 0x3FL << bitInWord;
+            packedRegisters[wordIdx] = (packedRegisters[wordIdx] & ~mask) | (val << bitInWord);
+            return;
+        }
+        int loBits = 64 - bitInWord;
+        int hiBits = 6 - loBits;
+        long loMask = 0x3FL << bitInWord;
+        packedRegisters[wordIdx] = (packedRegisters[wordIdx] & ~loMask) | (val << bitInWord);
+        long hiMask = (1L << hiBits) - 1L;
+        packedRegisters[wordIdx + 1] =
+                (packedRegisters[wordIdx + 1] & ~hiMask) | (val >>> loBits);
+    }
+
+    protected final int registerCount() {
+        return m;
+    }
+
+    protected final int precision() {
+        return p;
+    }
+}

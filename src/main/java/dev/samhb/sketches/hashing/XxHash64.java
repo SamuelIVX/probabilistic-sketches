@@ -80,14 +80,14 @@ public final class XxHash64 implements Hasher {
 
         h64 += len;
 
-        while (idx + 8 <= end) {
+        while (end - idx >= 8) {
             long k1 = round(0L, getLittleEndianLong(data, idx));
             h64 ^= k1;
             h64 = Long.rotateLeft(h64, 27) * PRIME64_1 + PRIME64_4;
             idx += 8;
         }
 
-        if (idx + 4 <= end) {
+        if (end - idx >= 4) {
             long k1 = ((long) getLittleEndianInt(data, idx)) & 0xFFFFFFFFL;
             h64 ^= k1 * PRIME64_1;
             h64 = Long.rotateLeft(h64, 23) * PRIME64_2 + PRIME64_3;
