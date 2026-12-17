@@ -3,18 +3,20 @@ package dev.samhb.sketches.cms;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.PriorityQueue;
 
-/** Bounded top-k min-heap tracking heavy hitters observed during Count-Min ingestion. */
+/**
+ * Bounded top-k indexed min-heap tracking heavy hitters observed during Count-Min ingestion with
+ * {@code O(log k)} key updates.
+ */
 public final class HeavyHitters {
     private final int k;
-    private final PriorityQueue<EntryNode> minHeap;
+    private final EntryNode[] heap;
     private final Map<KeyBytes, EntryNode> byKey;
+    private int size;
 
     /**
      * Creates a heavy-hitters tracker bounded to {@code topK} distinct keys.
@@ -27,7 +29,7 @@ public final class HeavyHitters {
             throw new IllegalArgumentException("topK must be non-negative: " + topK);
         }
         this.k = topK;
-        this.minHeap = new PriorityQueue<>(Math.max(1, topK), Comparator.comparingLong(n -> n.count));
+        this.heap = new EntryNode[topK];
         this.byKey = new HashMap<>();
     }
 
@@ -46,27 +48,27 @@ public final class HeavyHitters {
         EntryNode existing = byKey.get(lookup);
         if (existing != null) {
             if (est > existing.count) {
-                minHeap.remove(existing);
                 existing.count = est;
-                minHeap.add(existing);
+                siftDown(existing.index);
             }
             return;
         }
-        if (minHeap.size() < k) {
+        if (size < k) {
             KeyBytes owned = new KeyBytes(key, true);
-            EntryNode node = new EntryNode(owned, est);
+            EntryNode node = new EntryNode(owned, est, size);
             byKey.put(owned, node);
-            minHeap.add(node);
+            heap[size] = node;
+            siftUp(size++);
             return;
         }
-        EntryNode smallest = minHeap.peek();
-        if (smallest != null && est > smallest.count) {
-            minHeap.poll();
+        EntryNode smallest = heap[0];
+        if (est > smallest.count) {
             byKey.remove(smallest.key);
             KeyBytes owned = new KeyBytes(key, true);
-            EntryNode node = new EntryNode(owned, est);
-            byKey.put(owned, node);
-            minHeap.add(node);
+            EntryNode replacement = new EntryNode(owned, est, 0);
+            byKey.put(owned, replacement);
+            heap[0] = replacement;
+            siftDown(0);
         }
     }
 
@@ -76,12 +78,15 @@ public final class HeavyHitters {
      * @return list of {@code (keyCopy, estimatedCount)} entries
      */
     public List<Map.Entry<byte[], Long>> top() {
-        if (k == 0 || minHeap.isEmpty()) {
+        if (k == 0 || size == 0) {
             return List.of();
         }
-        List<EntryNode> sorted = new ArrayList<>(minHeap);
+        List<EntryNode> sorted = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            sorted.add(heap[i]);
+        }
         sorted.sort((a, b) -> Long.compare(b.count, a.count));
-        List<Map.Entry<byte[], Long>> result = new ArrayList<>(sorted.size());
+        List<Map.Entry<byte[], Long>> result = new ArrayList<>(size);
         for (EntryNode node : sorted) {
             result.add(new AbstractMap.SimpleImmutableEntry<>(
                     Arrays.copyOf(node.key.bytes, node.key.bytes.length), node.count));
@@ -89,13 +94,50 @@ public final class HeavyHitters {
         return result;
     }
 
+    private void siftUp(int idx) {
+        EntryNode target = heap[idx];
+        while (idx > 0) {
+            int parent = (idx - 1) >>> 1;
+            EntryNode pNode = heap[parent];
+            if (target.count >= pNode.count) {
+                break;
+            }
+            heap[idx] = pNode;
+            pNode.index = idx;
+            idx = parent;
+        }
+        heap[idx] = target;
+        target.index = idx;
+    }
+
+    private void siftDown(int idx) {
+        EntryNode target = heap[idx];
+        int half = size >>> 1;
+        while (idx < half) {
+            int left = (idx << 1) + 1;
+            int right = left + 1;
+            int smallest = (right < size && heap[right].count < heap[left].count) ? right : left;
+            EntryNode child = heap[smallest];
+            if (target.count <= child.count) {
+                break;
+            }
+            heap[idx] = child;
+            child.index = idx;
+            idx = smallest;
+        }
+        heap[idx] = target;
+        target.index = idx;
+    }
+
     private static final class EntryNode {
         private final KeyBytes key;
         private long count;
+        private int index;
 
-        private EntryNode(KeyBytes key, long count) {
+        private EntryNode(KeyBytes key, long count, int index) {
             this.key = key;
             this.count = count;
+            this.index = index;
         }
     }
 
