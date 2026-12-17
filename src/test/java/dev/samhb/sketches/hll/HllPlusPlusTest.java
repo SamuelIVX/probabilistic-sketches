@@ -11,16 +11,16 @@ import org.junit.jupiter.api.Test;
 class HllPlusPlusTest {
     @Test
     void hllPlusPlusAppliesNoLargeRangeCorrection_64bit() {
-        // Near 2^32 scale, HllPlusPlus uses 64-bit hashing and does not apply 2^32 collision
-        // correction; verify packed/byte parity and normal estimate behavior without 32-bit clamping.
+        // Set all registers to 21 to exercise the > 2^32 regime without billions of additions.
         Hasher hasher = new Murmur3_128(7L);
         HllPlusPlus hllpp = HllPlusPlus.of(12, "PACKED", hasher);
-        for (long i = 0; i < 50_000; i++) {
-            hllpp.add(i);
+        int m = 1 << 12;
+        for (int j = 0; j < m; j++) {
+            hllpp.setRegister(j, 21);
         }
-        double est = hllpp.estimateCardinality();
-        double relErr = Math.abs(est - 50_000.0) / 50_000.0;
-        assertTrue(relErr < 0.05, "relErr=" + relErr);
+        double expectedRaw = Alpha.forM(m) * m * m / (m * (1.0 / (1L << 21)));
+        assertTrue(expectedRaw > (1L << 32), "expectedRaw should exceed 2^32");
+        assertEquals(expectedRaw, hllpp.estimateCardinality(), 1e-6);
     }
 
     @Test
@@ -35,6 +35,11 @@ class HllPlusPlusTest {
             plus.add(i);
         }
         assertTrue(plus.estimateCardinality() <= orig.estimateCardinality());
+
+        // Calibration point from Heule 2013 p=12 table: rawEstimate 5387.8312 -> bias ~1308 -> ~4080
+        double biasAtCalib = BiasCorrection.bias(12, 5387.8312);
+        assertEquals(1308.0, biasAtCalib, 20.0);
+        assertEquals(4080.0, 5387.8312 - biasAtCalib, 20.0);
     }
 
     @Test
