@@ -43,8 +43,10 @@ class HllPlusPlusTest {
     }
 
     @Test
-    void hllPlusPlusUnder5pctError_from10_to_1e6_p12() {
-        long[] cardinalities = {10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L};
+    void hllPlusPlusUnder5pctError_from10_to_1e7_p12() {
+        long[] cardinalities = {
+            10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L
+        };
         int trials = 40;
         for (long n : cardinalities) {
             int under5Pct = 0;
@@ -59,7 +61,7 @@ class HllPlusPlusTest {
                 }
             }
             assertTrue(
-                    under5Pct >= (int) Math.ceil(trials * 0.90),
+                    under5Pct >= (int) Math.ceil(trials * 0.95),
                     "n=" + n + " under5Pct=" + under5Pct + "/" + trials);
         }
     }
