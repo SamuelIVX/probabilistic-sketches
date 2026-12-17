@@ -37,7 +37,7 @@ probability ≥ 1−δ) is what the harness (06) verifies empirically.
 2. WHEN a key is added, THE SYSTEM SHALL increment exactly one counter in each of the d rows, at column `(h1 + i·h2) & (w−1)` for row i, deriving h1 and h2 from a single 128-bit hash (double hashing).
 3. WHEN `estimateCount(key)` is queried, THE SYSTEM SHALL return the minimum of the d counters the key maps to.
 4. WHEN a key's true count is c, THE SYSTEM SHALL return an estimate ≥ c for every query (the estimator never under-counts).
-5. WHEN a fixed Zipfian stream of total mass N is ingested into ≥100 independently seeded sketches configured for (ε, δ), THE SYSTEM SHALL keep the point-query over-count ≤ ε·N for at least a (1−δ) fraction of trials for each tested key.
+5. WHEN a fixed Zipfian stream of total mass N is ingested into T ≥ 100 independently seeded sketches configured for (ε, δ), THE SYSTEM SHALL keep the point-query over-count ≤ ε·N such that for each tested key the observed failure rate does not exceed δ at the 99% one-sided binomial confidence level (e.g. `failures / T <= δ + 3 * sqrt(δ * (1 - δ) / T)`).
 6. WHEN `ConservativeCountMin` adds a key, THE SYSTEM SHALL increment only those of the d counters equal to the current per-key minimum, and its measured mean over-count SHALL be ≤ that of plain CMS on the same stream.
 7. WHEN `heavyHitters()` is queried, THE SYSTEM SHALL return the top-k keys with the largest estimated counts observed during ingestion, where k is fixed at construction time via the `topK` parameter and the backing min-heap is bounded to that size.
 8. WHEN `sizeInBytes()` is queried, THE SYSTEM SHALL report d·w·(bytes per counter) plus fixed overhead, independent of the number of distinct keys.
@@ -56,7 +56,7 @@ probability ≥ 1−δ) is what the harness (06) verifies empirically.
 ## Acceptance Criteria
 - **AC1 (R1, R10):** `CmsDimensions.of(epsilon, delta)` sets $w$ to the next power of two $\ge \lceil e/\varepsilon \rceil$ and $d = \lceil \ln(1/\delta) \rceil$, and column indexing uses `& (w - 1)`.
 - **AC2 (R2–R4, R9):** `add` updates one cell per row via double hashing (collisions add, never allocate), `estimateCount` returns the row-wise minimum, and `estimateCount(k) >= FrequencyOracle.count(k)` for every key.
-- **AC3 (R5–R6):** Over ≥ 100 independently seeded sketches on a Zipfian stream, each tested key has over-count ≤ ε·N in at least a (1 − δ) fraction of trials, and `ConservativeCountMin` achieves mean over-count ≤ plain CMS on the same stream.
+- **AC3 (R5–R6):** Over T ≥ 100 independently seeded sketches on a Zipfian stream, each tested key's over-count failure fraction satisfies `failures / T <= δ + 3 * sqrt(δ * (1 - δ) / T)` (99% one-sided binomial bound against `p_fail <= δ`), and `ConservativeCountMin` achieves mean over-count ≤ plain CMS on the same stream.
 - **AC4 (R7–R8, R11):** `heavyHitters()` returns up to `topK` highest-estimate keys, `sizeInBytes()` is constant wrt distinct keys, and `INT` and `LONG` backends return identical estimates when cell counts fit in `int`.
 - **AC5 (FM1–FM5):** Out-of-range $(\varepsilon, \delta)$, negative `topK`, `null` inputs, and invalid backends fail closed with exceptions.
 
