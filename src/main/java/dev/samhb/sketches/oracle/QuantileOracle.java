@@ -1,5 +1,7 @@
 package dev.samhb.sketches.oracle;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Arrays;
 
 /** Exact quantile and CDF oracle backed by a growable {@code double[]} sorted lazily on query. */
@@ -41,7 +43,11 @@ public final class QuantileOracle {
             throw new IllegalStateException("QuantileOracle is empty");
         }
         ensureSorted();
-        int rank = Math.max(1, (int) Math.ceil(q * size));
+        int ceilRank = BigDecimal.valueOf(q)
+                .multiply(BigDecimal.valueOf(size))
+                .setScale(0, RoundingMode.CEILING)
+                .intValueExact();
+        int rank = Math.max(1, ceilRank);
         return values[rank - 1];
     }
 

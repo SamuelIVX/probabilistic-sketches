@@ -76,6 +76,13 @@ class OracleTest {
         assertEquals(data[998], oracle.quantile(0.999));
         assertEquals(data[999], oracle.quantile(1.0));
 
+        // Decimal quantile exactness: 0.07 * 100 == 7.0 (not 7.000000000000001 -> rank 8)
+        QuantileOracle decimal = new QuantileOracle();
+        for (int i = 1; i <= 100; i++) {
+            decimal.add(i);
+        }
+        assertEquals(7.0, decimal.quantile(0.07));
+
         // Tie-inclusive CDF check
         QuantileOracle ties = new QuantileOracle();
         ties.add(1.0);
