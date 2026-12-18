@@ -180,6 +180,28 @@ class MergingDigestTest {
         assertEquals(42.5, identical.quantile(1.0), 1e-12);
         assertEquals(1.0, identical.cdf(42.5), 1e-12);
 
+        // Repartition collapsed identical values when range widens (1000 zeros then 1000 ones)
+        MergingDigest widened = new MergingDigest(100.0);
+        for (int i = 0; i < 1_000; i++) widened.add(0.0);
+        assertEquals(1, widened.centroidCount());
+        for (int i = 0; i < 1_000; i++) widened.add(1.0);
+        assertEquals(0.0, widened.quantile(0.4), 1e-9);
+
+        // Single centroid with distinct extrema (compression=1, 0 and 10)
+        MergingDigest singleDistinct = new MergingDigest(1.0);
+        singleDistinct.add(0.0);
+        singleDistinct.add(10.0);
+        assertEquals(0.0, singleDistinct.quantile(0.0), 1e-9);
+        assertEquals(10.0, singleDistinct.quantile(1.0), 1e-9);
+        assertEquals(0.1, singleDistinct.cdf(1.0), 0.15);
+
+        // Overflow-safe extreme finite values (-1e308, 1e308)
+        MergingDigest extreme = new MergingDigest(100.0);
+        extreme.add(-1e308);
+        extreme.add(1e308);
+        assertTrue(Double.isFinite(extreme.quantile(0.5)));
+        assertEquals(0.5, extreme.cdf(0.0), 1e-9);
+
         // Fail-closed checks
         MergingDigest empty = new MergingDigest(100.0);
         assertThrows(IllegalStateException.class, () -> empty.quantile(0.5));

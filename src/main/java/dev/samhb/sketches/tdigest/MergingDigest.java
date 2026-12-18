@@ -23,6 +23,7 @@ public final class MergingDigest implements TDigest {
     private double mergedWeight;
     private double min = Double.POSITIVE_INFINITY;
     private double max = Double.NEGATIVE_INFINITY;
+    private boolean uniformCollapsed;
 
     /**
      * Creates a merging t-digest with default {@link ScaleFunction#K1}.
@@ -107,7 +108,7 @@ public final class MergingDigest implements TDigest {
             throw new IllegalStateException("TDigest is empty");
         }
         flush();
-        if (centroidCount == 1 || min == max) {
+        if (min == max) {
             return means[0];
         }
         if (q == 0.0) {
@@ -120,7 +121,7 @@ public final class MergingDigest implements TDigest {
         double index = q * totalWeight;
         if (index < weights[0] * 0.5) {
             double halfFirst = weights[0] * 0.5;
-            return min + (means[0] - min) * (index / halfFirst);
+            return lerp(min, means[0], index / halfFirst);
         }
 
         double weightSoFar = weights[0] * 0.5;
@@ -128,7 +129,7 @@ public final class MergingDigest implements TDigest {
             double dw = (weights[i] + weights[i + 1]) * 0.5;
             if (weightSoFar + dw > index) {
                 double frac = (index - weightSoFar) / dw;
-                return means[i] + (means[i + 1] - means[i]) * frac;
+                return lerp(means[i], means[i + 1], frac);
             }
             weightSoFar += dw;
         }
@@ -139,7 +140,7 @@ public final class MergingDigest implements TDigest {
             return max;
         }
         double frac = (index - weightSoFar) / remaining;
-        return means[centroidCount - 1] + (max - means[centroidCount - 1]) * Math.min(1.0, frac);
+        return lerp(means[centroidCount - 1], max, Math.min(1.0, frac));
     }
 
     @Override
@@ -157,37 +158,34 @@ public final class MergingDigest implements TDigest {
         if (x >= max) {
             return 1.0;
         }
-        if (centroidCount == 1 || min == max) {
+        if (min == max) {
             return 1.0;
         }
 
         if (x < means[0]) {
-            double denom = means[0] - min;
-            if (denom <= 0.0) {
+            if (means[0] <= min) {
                 return (weights[0] * 0.5) / totalWeight;
             }
-            return ((weights[0] * 0.5) * ((x - min) / denom)) / totalWeight;
+            return ((weights[0] * 0.5) * safeFraction(x, min, means[0])) / totalWeight;
         }
 
         double weightSoFar = weights[0] * 0.5;
         for (int i = 0; i < centroidCount - 1; i++) {
             double dw = (weights[i] + weights[i + 1]) * 0.5;
             if (x < means[i + 1]) {
-                double denom = means[i + 1] - means[i];
-                if (denom <= 0.0) {
+                if (means[i + 1] <= means[i]) {
                     return (weightSoFar + dw) / totalWeight;
                 }
-                double frac = (x - means[i]) / denom;
+                double frac = safeFraction(x, means[i], means[i + 1]);
                 return (weightSoFar + dw * frac) / totalWeight;
             }
             weightSoFar += dw;
         }
 
-        double denom = max - means[centroidCount - 1];
-        if (denom <= 0.0) {
+        if (max <= means[centroidCount - 1]) {
             return 1.0;
         }
-        double tailFrac = (x - means[centroidCount - 1]) / denom;
+        double tailFrac = safeFraction(x, means[centroidCount - 1], max);
         double remaining = totalWeight - weightSoFar;
         return Math.min(1.0, (weightSoFar + remaining * tailFrac) / totalWeight);
     }
@@ -200,8 +198,8 @@ public final class MergingDigest implements TDigest {
 
     @Override
     public long sizeInBytes() {
-        flush();
-        return (long) centroidCount * Double.BYTES * 2L;
+        return (long) (means.length + weights.length + bufferMeans.length + bufferWeights.length)
+                * Double.BYTES;
     }
 
     /** Returns an array copy of current sorted centroids (for testing/inspection). */
@@ -236,11 +234,7 @@ public final class MergingDigest implements TDigest {
         System.arraycopy(bufferMeans, 0, allMeans, centroidCount, bufferCount);
         System.arraycopy(bufferWeights, 0, allWeights, centroidCount, bufferCount);
 
-        Integer[] order = new Integer[n];
-        for (int i = 0; i < n; i++) {
-            order[i] = i;
-        }
-        Arrays.sort(order, (a, b) -> Double.compare(allMeans[a], allMeans[b]));
+        Integer[] order = null;
 
         double newTotal = mergedWeight;
         for (int i = 0; i < bufferCount; i++) {
@@ -255,8 +249,55 @@ public final class MergingDigest implements TDigest {
             means[0] = min;
             weights[0] = totalWeight;
             centroidCount = 1;
+            uniformCollapsed = true;
             return;
         }
+
+        if (uniformCollapsed && centroidCount == 1) {
+            // Repartition collapsed uniform mass into unit-sized or scale-bounded chunks before
+            // sweeping with newly arrived distinct values.
+            double uMean = allMeans[0];
+            double uWeight = allWeights[0];
+            int extra = bufferCountFromOldArrays(n);
+            double[] expandedMeans = new double[n + (int) Math.min(uWeight, Math.ceil(compression) + 4)];
+            double[] expandedWeights = new double[expandedMeans.length];
+            int expCount = 0;
+            double rem = uWeight;
+            double wPos = 0.0;
+            while (rem > 0.0) {
+                double kL = scale.k(wPos / totalWeight, compression, totalWeight);
+                double qNext = scale.q(kL + 1.0, compression, totalWeight);
+                double maxChunk = Math.max(1.0, Math.floor(qNext * totalWeight - wPos));
+                double chunk = Math.min(rem, maxChunk);
+                if (expCount == expandedMeans.length) {
+                    expandedMeans = Arrays.copyOf(expandedMeans, expandedMeans.length << 1);
+                    expandedWeights = Arrays.copyOf(expandedWeights, expandedWeights.length << 1);
+                }
+                expandedMeans[expCount] = uMean;
+                expandedWeights[expCount] = chunk;
+                expCount++;
+                wPos += chunk;
+                rem -= chunk;
+            }
+            int tailCount = extra;
+            if (expCount + tailCount > expandedMeans.length) {
+                expandedMeans = Arrays.copyOf(expandedMeans, expCount + tailCount);
+                expandedWeights = Arrays.copyOf(expandedWeights, expCount + tailCount);
+            }
+            System.arraycopy(allMeans, 1, expandedMeans, expCount, tailCount);
+            System.arraycopy(allWeights, 1, expandedWeights, expCount, tailCount);
+            allMeans = expandedMeans;
+            allWeights = expandedWeights;
+            n = expCount + tailCount;
+        }
+        uniformCollapsed = false;
+
+        final double[] sortMeans = allMeans;
+        order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Double.compare(sortMeans[a], sortMeans[b]));
 
         double[] outMeans = new double[n];
         double[] outWeights = new double[n];
@@ -275,7 +316,7 @@ public final class MergingDigest implements TDigest {
             double kRight = scale.k(qRight, compression, totalWeight);
             if (kRight - kLeft <= 1.0) {
                 double combined = curWeight + nextWeight;
-                curMean = curMean + (nextMean - curMean) * (nextWeight / combined);
+                curMean = curMean * (curWeight / combined) + nextMean * (nextWeight / combined);
                 curWeight = combined;
             } else {
                 outMeans[outCount] = curMean;
@@ -295,6 +336,22 @@ public final class MergingDigest implements TDigest {
         System.arraycopy(outMeans, 0, means, 0, outCount);
         System.arraycopy(outWeights, 0, weights, 0, outCount);
         centroidCount = outCount;
+    }
+
+    private static int bufferCountFromOldArrays(int n) {
+        return n - 1;
+    }
+
+    private static double lerp(double a, double b, double t) {
+        return (1.0 - t) * a + t * b;
+    }
+
+    private static double safeFraction(double x, double lo, double hi) {
+        double denom = hi - lo;
+        if (Double.isFinite(denom)) {
+            return (x - lo) / denom;
+        }
+        return (0.5 * x - 0.5 * lo) / (0.5 * hi - 0.5 * lo);
     }
 
     private void ensureCentroidCapacity(int needed) {
