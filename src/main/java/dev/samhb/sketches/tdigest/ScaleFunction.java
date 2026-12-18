@@ -51,7 +51,7 @@ public interface ScaleFunction {
         public double q(double k, double compression, double totalWeight) {
             double maxK = compression / 4.0;
             double clampedK = clampUnit(k, -maxK, maxK);
-            double x = Math.sin((2.0 * Math.PI * clampedK) / compression);
+            double x = Math.sin(2.0 * Math.PI * (clampedK / compression));
             return clampUnit(0.5 * (x + 1.0));
         }
     };
@@ -63,12 +63,18 @@ public interface ScaleFunction {
         @Override
         public double k(double q, double compression, double totalWeight) {
             double qc = clampUnit(q, EPS, 1.0 - EPS);
-            return norm(compression, totalWeight) * Math.log(qc / (1.0 - qc));
+            return (compression / denom(compression, totalWeight)) * Math.log(qc / (1.0 - qc));
         }
 
         @Override
         public double q(double k, double compression, double totalWeight) {
-            double z = k / norm(compression, totalWeight);
+            if (k == 0.0) {
+                return 0.5;
+            }
+            double z = (k / compression) * denom(compression, totalWeight);
+            if (Double.isNaN(z)) {
+                return 0.5;
+            }
             if (z >= 0.0) {
                 return clampUnit(1.0 / (1.0 + Math.exp(-z)));
             }
@@ -76,9 +82,9 @@ public interface ScaleFunction {
             return clampUnit(ez / (1.0 + ez));
         }
 
-        private double norm(double compression, double totalWeight) {
-            double ratio = Math.max(1.0, totalWeight / compression);
-            return compression / (4.0 * Math.log(ratio) + 24.0);
+        private double denom(double compression, double totalWeight) {
+            double logRatio = Math.max(0.0, Math.log(totalWeight) - Math.log(compression));
+            return 4.0 * logRatio + 24.0;
         }
     };
 

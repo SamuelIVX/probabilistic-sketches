@@ -39,5 +39,9 @@ class ScaleFunctionTest {
             assertEquals(0.0, sf.q(sf.k(-0.5, 100.0, 1_000.0), 100.0, 1_000.0), 1e-9);
             assertEquals(1.0, sf.q(sf.k(1.5, 100.0, 1_000.0), 100.0, 1_000.0), 1e-9);
         }
+
+        // Extreme compression boundary tests (no NaN)
+        assertEquals(1.0, ScaleFunction.K1.q(Double.MAX_VALUE / 4.0, Double.MAX_VALUE, 1.0), 1e-9);
+        assertEquals(0.5, ScaleFunction.K2.q(0.0, Double.MIN_VALUE, 1.0), 1e-9);
     }
 }

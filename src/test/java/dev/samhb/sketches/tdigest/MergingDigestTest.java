@@ -143,14 +143,40 @@ class MergingDigestTest {
             assertEquals(single.quantile(q), left.quantile(q), 0.05, "merge mismatch at q=" + q);
         }
 
-        // Order-sensitivity associativity bound (measured in rank space)
-        MergingDigest rev = new MergingDigest(100.0);
+        // Order-sensitivity associativity bound (merge-tree order and reversed-add order)
+        MergingDigest s1a = new MergingDigest(100.0);
+        MergingDigest s2a = new MergingDigest(100.0);
+        MergingDigest s3a = new MergingDigest(100.0);
+        MergingDigest s1b = new MergingDigest(100.0);
+        MergingDigest s2b = new MergingDigest(100.0);
+        MergingDigest s3b = new MergingDigest(100.0);
         QuantileOracle oracle = new QuantileOracle();
+        for (int i = 0; i < n; i++) {
+            oracle.add(data[i]);
+            if (i < n / 3) {
+                s1a.add(data[i]);
+                s1b.add(data[i]);
+            } else if (i < (2 * n) / 3) {
+                s2a.add(data[i]);
+                s2b.add(data[i]);
+            } else {
+                s3a.add(data[i]);
+                s3b.add(data[i]);
+            }
+        }
+        s1a.merge(s2a);
+        s1a.merge(s3a); // ((s1 U s2) U s3)
+        s2b.merge(s1b);
+        s3b.merge(s2b); // (s3 U (s2 U s1))
+
+        MergingDigest rev = new MergingDigest(100.0);
         for (int i = n - 1; i >= 0; i--) {
             rev.add(data[i]);
-            oracle.add(data[i]);
         }
         for (double q : new double[] {0.50, 0.99, 0.999}) {
+            double treeA = oracle.cdf(s1a.quantile(q));
+            double treeB = oracle.cdf(s3b.quantile(q));
+            assertEquals(treeA, treeB, 0.003, "merge-tree associativity mismatch at q=" + q);
             double singleRank = oracle.cdf(single.quantile(q));
             double revRank = oracle.cdf(rev.quantile(q));
             assertEquals(singleRank, revRank, 0.003, "order rank mismatch at q=" + q);
@@ -180,12 +206,32 @@ class MergingDigestTest {
         assertEquals(42.5, identical.quantile(1.0), 1e-12);
         assertEquals(1.0, identical.cdf(42.5), 1e-12);
 
-        // Repartition collapsed identical values when range widens (1000 zeros then 1000 ones)
+        // Repartition collapsed identical values when range widens (1000 zeros then 1000 ones,
+        // and 1000 ones then 500 zeros, and merging uniform source into distinct destination)
         MergingDigest widened = new MergingDigest(100.0);
         for (int i = 0; i < 1_000; i++) widened.add(0.0);
         assertEquals(1, widened.centroidCount());
         for (int i = 0; i < 1_000; i++) widened.add(1.0);
         assertEquals(0.0, widened.quantile(0.4), 1e-9);
+
+        MergingDigest onesThenZeros = new MergingDigest(100.0);
+        for (int i = 0; i < 1_000; i++) onesThenZeros.add(1.0);
+        assertEquals(1, onesThenZeros.centroidCount());
+        for (int i = 0; i < 500; i++) onesThenZeros.add(0.0);
+        double wPos = 0.0;
+        for (Centroid c : onesThenZeros.centroids()) {
+            double kL = ScaleFunction.K1.k(wPos / 1500.0, 100.0, 1500.0);
+            double kR = ScaleFunction.K1.k((wPos + c.weight()) / 1500.0, 100.0, 1500.0);
+            assertTrue(kR - kL <= 1.0 + 1e-9 || c.weight() == 1.0, "span=" + (kR - kL));
+            wPos += c.weight();
+        }
+
+        MergingDigest dst = new MergingDigest(100.0);
+        dst.add(1.0);
+        MergingDigest uniformSrc = new MergingDigest(100.0);
+        for (int i = 0; i < 1_000; i++) uniformSrc.add(0.0);
+        dst.merge(uniformSrc);
+        assertEquals(0.0, dst.quantile(0.9), 1e-9);
 
         // Single centroid with distinct extrema (compression=1, 0 and 10)
         MergingDigest singleDistinct = new MergingDigest(1.0);
@@ -205,7 +251,7 @@ class MergingDigestTest {
         // Fail-closed checks
         MergingDigest empty = new MergingDigest(100.0);
         assertThrows(IllegalStateException.class, () -> empty.quantile(0.5));
-        assertEquals(0.0, empty.cdf(0.0), 1e-12);
+        assertTrue(Double.isNaN(empty.cdf(0.0)));
         identical.merge(empty);
         assertEquals(1, identical.centroidCount());
 

@@ -17,6 +17,7 @@ public final class MergingDigest implements TDigest {
 
     private double[] bufferMeans;
     private double[] bufferWeights;
+    private boolean[] bufferUniform;
     private int bufferCount;
 
     private double totalWeight;
@@ -52,6 +53,7 @@ public final class MergingDigest implements TDigest {
         this.weights = new double[maxCentroids];
         this.bufferMeans = new double[bufferCap];
         this.bufferWeights = new double[bufferCap];
+        this.bufferUniform = new boolean[bufferCap];
     }
 
     @Override
@@ -67,6 +69,7 @@ public final class MergingDigest implements TDigest {
         }
         bufferMeans[bufferCount] = value;
         bufferWeights[bufferCount] = 1.0;
+        bufferUniform[bufferCount] = false;
         bufferCount++;
         totalWeight += 1.0;
         if (bufferCount == bufferMeans.length) {
@@ -94,7 +97,7 @@ public final class MergingDigest implements TDigest {
             this.max = md.max;
         }
         for (int i = 0; i < md.centroidCount; i++) {
-            addCentroidToBuffer(md.means[i], md.weights[i]);
+            addBuffered(md.means[i], md.weights[i], md.uniformCollapsed);
         }
         flush();
     }
@@ -149,7 +152,7 @@ public final class MergingDigest implements TDigest {
             throw new IllegalArgumentException("x must not be NaN");
         }
         if (totalWeight == 0.0) {
-            return 0.0;
+            return Double.NaN;
         }
         flush();
         if (x < min) {
@@ -212,9 +215,10 @@ public final class MergingDigest implements TDigest {
         return out;
     }
 
-    private void addCentroidToBuffer(double mean, double weight) {
+    private void addBuffered(double mean, double weight, boolean uniform) {
         bufferMeans[bufferCount] = mean;
         bufferWeights[bufferCount] = weight;
+        bufferUniform[bufferCount] = uniform;
         bufferCount++;
         totalWeight += weight;
         if (bufferCount == bufferMeans.length) {
@@ -229,12 +233,15 @@ public final class MergingDigest implements TDigest {
         int n = centroidCount + bufferCount;
         double[] allMeans = new double[n];
         double[] allWeights = new double[n];
+        boolean[] splittable = new boolean[n];
         System.arraycopy(means, 0, allMeans, 0, centroidCount);
         System.arraycopy(weights, 0, allWeights, 0, centroidCount);
+        if (uniformCollapsed && centroidCount == 1) {
+            splittable[0] = true;
+        }
         System.arraycopy(bufferMeans, 0, allMeans, centroidCount, bufferCount);
         System.arraycopy(bufferWeights, 0, allWeights, centroidCount, bufferCount);
-
-        Integer[] order = null;
+        System.arraycopy(bufferUniform, 0, splittable, centroidCount, bufferCount);
 
         double newTotal = mergedWeight;
         for (int i = 0; i < bufferCount; i++) {
@@ -252,94 +259,103 @@ public final class MergingDigest implements TDigest {
             uniformCollapsed = true;
             return;
         }
-
-        if (uniformCollapsed && centroidCount == 1) {
-            // Repartition collapsed uniform mass into unit-sized or scale-bounded chunks before
-            // sweeping with newly arrived distinct values.
-            double uMean = allMeans[0];
-            double uWeight = allWeights[0];
-            int extra = bufferCountFromOldArrays(n);
-            double[] expandedMeans = new double[n + (int) Math.min(uWeight, Math.ceil(compression) + 4)];
-            double[] expandedWeights = new double[expandedMeans.length];
-            int expCount = 0;
-            double rem = uWeight;
-            double wPos = 0.0;
-            while (rem > 0.0) {
-                double kL = scale.k(wPos / totalWeight, compression, totalWeight);
-                double qNext = scale.q(kL + 1.0, compression, totalWeight);
-                double maxChunk = Math.max(1.0, Math.floor(qNext * totalWeight - wPos));
-                double chunk = Math.min(rem, maxChunk);
-                if (expCount == expandedMeans.length) {
-                    expandedMeans = Arrays.copyOf(expandedMeans, expandedMeans.length << 1);
-                    expandedWeights = Arrays.copyOf(expandedWeights, expandedWeights.length << 1);
-                }
-                expandedMeans[expCount] = uMean;
-                expandedWeights[expCount] = chunk;
-                expCount++;
-                wPos += chunk;
-                rem -= chunk;
-            }
-            int tailCount = extra;
-            if (expCount + tailCount > expandedMeans.length) {
-                expandedMeans = Arrays.copyOf(expandedMeans, expCount + tailCount);
-                expandedWeights = Arrays.copyOf(expandedWeights, expCount + tailCount);
-            }
-            System.arraycopy(allMeans, 1, expandedMeans, expCount, tailCount);
-            System.arraycopy(allWeights, 1, expandedWeights, expCount, tailCount);
-            allMeans = expandedMeans;
-            allWeights = expandedWeights;
-            n = expCount + tailCount;
-        }
         uniformCollapsed = false;
 
-        final double[] sortMeans = allMeans;
-        order = new Integer[n];
+        Integer[] order = new Integer[n];
         for (int i = 0; i < n; i++) {
             order[i] = i;
         }
-        Arrays.sort(order, (a, b) -> Double.compare(sortMeans[a], sortMeans[b]));
+        Arrays.sort(order, (a, b) -> Double.compare(allMeans[a], allMeans[b]));
 
-        double[] outMeans = new double[n];
-        double[] outWeights = new double[n];
+        int outCap = Math.max(n, (int) Math.ceil(compression) + 16);
+        double[] outMeans = new double[outCap];
+        double[] outWeights = new double[outCap];
         int outCount = 0;
 
         double weightSoFar = 0.0;
         double kLeft = scale.k(0.0, compression, totalWeight);
-        double curMean = allMeans[order[0]];
-        double curWeight = allWeights[order[0]];
+        double curMean = 0.0;
+        double curWeight = 0.0;
 
-        for (int i = 1; i < n; i++) {
+        for (int i = 0; i < n; i++) {
             int idx = order[i];
             double nextMean = allMeans[idx];
-            double nextWeight = allWeights[idx];
-            double qRight = (weightSoFar + curWeight + nextWeight) / totalWeight;
-            double kRight = scale.k(qRight, compression, totalWeight);
-            if (kRight - kLeft <= 1.0) {
-                double combined = curWeight + nextWeight;
-                curMean = curMean * (curWeight / combined) + nextMean * (nextWeight / combined);
-                curWeight = combined;
+            double rem = allWeights[idx];
+            boolean canSplit = splittable[idx];
+
+            if (!canSplit) {
+                if (curWeight == 0.0) {
+                    curMean = nextMean;
+                    curWeight = rem;
+                } else {
+                    double qRight = (weightSoFar + curWeight + rem) / totalWeight;
+                    double kRight = scale.k(qRight, compression, totalWeight);
+                    if (kRight - kLeft <= 1.0) {
+                        double combined = curWeight + rem;
+                        curMean = curMean * (curWeight / combined) + nextMean * (rem / combined);
+                        curWeight = combined;
+                    } else {
+                        if (outCount == outMeans.length) {
+                            outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
+                            outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+                        }
+                        outMeans[outCount] = curMean;
+                        outWeights[outCount] = curWeight;
+                        outCount++;
+                        weightSoFar += curWeight;
+                        kLeft = scale.k(weightSoFar / totalWeight, compression, totalWeight);
+                        curMean = nextMean;
+                        curWeight = rem;
+                    }
+                }
             } else {
-                outMeans[outCount] = curMean;
-                outWeights[outCount] = curWeight;
-                outCount++;
-                weightSoFar += curWeight;
-                kLeft = scale.k(weightSoFar / totalWeight, compression, totalWeight);
-                curMean = nextMean;
-                curWeight = nextWeight;
+                while (rem > 0.0) {
+                    double qNext = scale.q(kLeft + 1.0, compression, totalWeight);
+                    double maxTotalInCur = Math.max(1.0, Math.floor(qNext * totalWeight - weightSoFar));
+                    double room = maxTotalInCur - curWeight;
+                    if (room <= 0.0 && curWeight > 0.0) {
+                        if (outCount == outMeans.length) {
+                            outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
+                            outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+                        }
+                        outMeans[outCount] = curMean;
+                        outWeights[outCount] = curWeight;
+                        outCount++;
+                        weightSoFar += curWeight;
+                        kLeft = scale.k(weightSoFar / totalWeight, compression, totalWeight);
+                        curMean = 0.0;
+                        curWeight = 0.0;
+                    } else {
+                        double chunk = (curWeight == 0.0)
+                                ? Math.min(rem, Math.max(1.0, maxTotalInCur))
+                                : Math.min(rem, room);
+                        if (curWeight == 0.0) {
+                            curMean = nextMean;
+                            curWeight = chunk;
+                        } else {
+                            double combined = curWeight + chunk;
+                            curMean = curMean * (curWeight / combined) + nextMean * (chunk / combined);
+                            curWeight = combined;
+                        }
+                        rem -= chunk;
+                    }
+                }
             }
         }
-        outMeans[outCount] = curMean;
-        outWeights[outCount] = curWeight;
-        outCount++;
+        if (curWeight > 0.0) {
+            if (outCount == outMeans.length) {
+                outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
+                outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+            }
+            outMeans[outCount] = curMean;
+            outWeights[outCount] = curWeight;
+            outCount++;
+        }
 
         ensureCentroidCapacity(outCount);
         System.arraycopy(outMeans, 0, means, 0, outCount);
         System.arraycopy(outWeights, 0, weights, 0, outCount);
         centroidCount = outCount;
-    }
-
-    private static int bufferCountFromOldArrays(int n) {
-        return n - 1;
     }
 
     private static double lerp(double a, double b, double t) {
