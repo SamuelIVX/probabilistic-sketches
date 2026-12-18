@@ -1,0 +1,64 @@
+"""Plot Cuckoo filter false-positive rate vs load-aware 2b*alpha/2^f and failure load factor."""
+
+from __future__ import annotations
+
+import math
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+from plot_common import load_rows, mean_and_std, overlay, parse_config
+
+
+def main() -> None:
+    csv_path = Path(sys.argv[1]) if len(sys.argv) >= 2 else Path("results/cuckoo.csv")
+    out_path = Path(sys.argv[2]) if len(sys.argv) >= 3 else Path("results/cuckoo.png")
+    rows = load_rows(csv_path)
+
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    by_f: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    fail_loads: dict[int, list[float]] = defaultdict(list)
+    for row in rows:
+        cfg = parse_config(row["config"])
+        f = int(cfg["f"])
+        by_f[f].append((float(row["measured_error"]), float(row["predicted_error"])))
+        fl = float(row["failure_load"])
+        if not math.isnan(fl):
+            fail_loads[f].append(fl)
+
+    fs = sorted(by_f.keys())
+    means: list[float] = []
+    stds: list[float] = []
+    preds: list[float] = []
+    for f in fs:
+        m, s = mean_and_std([v[0] for v in by_f[f]])
+        p, _ = mean_and_std([v[1] for v in by_f[f]])
+        means.append(m)
+        stds.append(s)
+        preds.append(p)
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    overlay(ax1, fs, means, stds, preds, "Measured FP rate", "Predicted 2bα/2^f")
+    ax1.set_yscale("log")
+    ax1.set_xlabel("Fingerprint bits f")
+    ax1.set_ylabel("False-positive rate")
+    ax1.set_title("Cuckoo Filter: FP Rate vs Load-Aware Prediction")
+
+    fail_fs = sorted(fail_loads.keys())
+    if fail_fs:
+        fl_means = [mean_and_std(fail_loads[f])[0] for f in fail_fs]
+        fl_stds = [mean_and_std(fail_loads[f])[1] for f in fail_fs]
+        ax2.errorbar(fail_fs, fl_means, yerr=fl_stds, marker="o", capsize=4)
+        ax2.axhline(0.90, linestyle="--", color="gray", label="0.90 target floor")
+        ax2.legend()
+    ax2.set_xlabel("Fingerprint bits f")
+    ax2.set_ylabel("Failure load factor α")
+    ax2.set_title("Achievable Load Factor Before Failure")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+
+
+if __name__ == "__main__":
+    main()
