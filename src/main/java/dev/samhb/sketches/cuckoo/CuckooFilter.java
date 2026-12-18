@@ -75,7 +75,7 @@ public final class CuckooFilter implements MembershipFilter {
         this.fBits = params.fingerprintBits();
         this.fpMask = (fBits == 31) ? 0x7FFF_FFFF : ((1 << fBits) - 1);
 
-        long rawBuckets = (capacity + b - 1L) / b;
+        long rawBuckets = (capacity - 1L) / b + 1L;
         if (rawBuckets > (1L << 30)) {
             throw new IllegalArgumentException("capacity requires > 2^30 buckets: " + capacity);
         }
@@ -175,7 +175,7 @@ public final class CuckooFilter implements MembershipFilter {
     }
 
     int fingerprintFromHash(long lane) {
-        int fp = (int) lane & fpMask;
-        return (fp == 0) ? 1 : fp;
+        // Uniformly map onto [1, 2^f - 1] (0 is reserved as the empty-slot sentinel).
+        return (int) Long.remainderUnsigned(lane, fpMask) + 1;
     }
 }

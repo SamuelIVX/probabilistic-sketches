@@ -15,14 +15,18 @@ import org.junit.jupiter.api.Test;
 class CuckooFilterTest {
     @Test
     void fingerprintLengthFromTargetFpRate() {
-        // b=4, eps=0.03125 -> 2*4/0.03125 = 256 -> f = 8
-        CuckooParams p8 = CuckooParams.forFalsePositiveRate(0.03125, 4);
+        // b=4, eps=0.032 -> 2*4/(2^8 - 1) = 8/255 ≈ 0.03137 <= 0.032 -> f = 8
+        CuckooParams p8 = CuckooParams.forFalsePositiveRate(0.032, 4);
         assertEquals(8, p8.fingerprintBits());
         assertEquals(4, p8.bucketSize());
         assertEquals(8.0 / 256.0, p8.predictedFpRate(), 1e-12);
 
-        // Exact power-of-two boundary near 31 bits (must not round to 32 via log ULP drift)
-        CuckooParams p31 = CuckooParams.forFalsePositiveRate(Math.scalb(1.0, -30), 1);
+        // Zero-excluded non-zero fingerprint count: eps=0.5, b=1 requires f=3 (2/7 <= 0.5 < 2/3)
+        CuckooParams p3 = CuckooParams.forFalsePositiveRate(0.5, 1);
+        assertEquals(3, p3.fingerprintBits());
+
+        // Exact boundary near 31 bits (2 / (2^31 - 1) fits in f = 31)
+        CuckooParams p31 = CuckooParams.forFalsePositiveRate(2.0 / ((1L << 31) - 1L), 1);
         assertEquals(31, p31.fingerprintBits());
 
         assertThrows(
@@ -159,6 +163,12 @@ class CuckooFilterTest {
         assertEquals(1, filter.fingerprintFromHash(0L));
 
         assertThrows(IllegalArgumentException.class, () -> new CuckooFilter(0, new CuckooParams(8, 4), hasher));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new CuckooFilter(Long.MAX_VALUE, new CuckooParams(8, 4), hasher));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new FingerprintTable(1532540863, 859764727, 7));
         assertThrows(NullPointerException.class, () -> new CuckooFilter(16, null, hasher));
         assertThrows(NullPointerException.class, () -> new CuckooFilter(16, new CuckooParams(8, 4), null));
         assertThrows(NullPointerException.class, () -> filter.add((byte[]) null));

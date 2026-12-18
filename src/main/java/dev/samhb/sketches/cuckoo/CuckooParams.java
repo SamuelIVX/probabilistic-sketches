@@ -31,11 +31,11 @@ public record CuckooParams(int fingerprintBits, int bucketSize) {
         if (epsilon <= 0.0 || epsilon >= 1.0 || Double.isNaN(epsilon) || b <= 0) {
             throw new IllegalArgumentException("epsilon must be in (0, 1) and b > 0");
         }
-        if ((2.0 * b) / (double) (1L << MAX_FINGERPRINT_BITS) > epsilon) {
+        if ((2.0 * b) / (double) ((1L << MAX_FINGERPRINT_BITS) - 1L) > epsilon) {
             throw new IllegalArgumentException("target epsilon requires > 31 fingerprint bits");
         }
-        int f = Math.max(1, (int) Math.ceil(Math.log((2.0 * b) / epsilon) / Math.log(2.0) - 1e-12));
-        while (f < MAX_FINGERPRINT_BITS && (2.0 * b) / (double) (1L << f) > epsilon) {
+        int f = Math.max(1, (int) Math.ceil(Math.log((2.0 * b) / epsilon + 1.0) / Math.log(2.0) - 1e-12));
+        while (f < MAX_FINGERPRINT_BITS && (2.0 * b) / (double) ((1L << f) - 1L) > epsilon) {
             f++;
         }
         return new CuckooParams(f, b);

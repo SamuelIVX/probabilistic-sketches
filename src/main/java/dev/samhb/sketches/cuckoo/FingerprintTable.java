@@ -29,7 +29,7 @@ public final class FingerprintTable {
             throw new IllegalArgumentException("fBits must be in [1, 31]: " + fBits);
         }
         long totalBits = Math.multiplyExact(Math.multiplyExact((long) numBuckets, bucketSize), fBits);
-        long numLongs = (totalBits + 63L) / 64L;
+        long numLongs = (totalBits - 1L) / 64L + 1L;
         if (numLongs > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("table exceeds addressable array size");
         }
