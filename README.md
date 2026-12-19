@@ -16,7 +16,7 @@ Every sketch in this repo trades a bounded amount of error for fixed, tiny memor
 - **Count-Min Sketch & Conservative Update** (`cms`): estimates item frequencies on flat 1D `LONG` or `INT` counter arrays, plus a bounded indexed-heap `HeavyHitters` tracker and `merge()` with fail-closed overflow checks.
 - **t-digest** (`tdigest`): merging digest (`K0`/`K1`/`K2` scale functions) that keeps centroid resolution tight at the tails (`p99`, `p99.9`) while staying mergeable.
 - **Cuckoo Filter & Bloom Filter** (`cuckoo`): bucketed fingerprint table with deletion and deterministic rollback on eviction failure, paired with a standard `BloomFilter` baseline (`long[]` bitset + double hashing) to compare space, speed, and delete support.
-- **Foundations** (`core`, `hashing`, `streams`, `oracle`): zero-allocation `Murmur3_128` and `XxHash64` implementations, seeded uniform/Zipfian streams, and exact `HashSet`/`HashMap`/sorted-array oracles.
+- **Foundations** (`core`, `hashing`, `streams`, `oracle`): `Murmur3_128` and `XxHash64` (zero-allocation via `hash64`, `hashLong`, and `hash128(data, off, len, out)`; the 3-arg `hash128` allocates a `long[2]`), seeded uniform/Zipfian streams, and exact `HashSet`/`HashMap`/sorted-array oracles.
 
 ## Verified results
 
@@ -24,7 +24,7 @@ Measured on macOS (Apple Silicon, arm64), Temurin JDK 25, JMH 1.37 (`-wi 5 -i 5 
 
 ### Memory vs exact oracle (16,384 items)
 
-From `results/memory.csv` (includes retained workspace arrays in `sizeInBytes()`):
+From `results/memory.csv` (includes Cuckoo/CMS retained workspace arrays in `sizeInBytes()`; `MergingDigest.sizeInBytes()` excludes its `boolean[] bufferUniform` array, reflected in the JOL retained column):
 
 - `HLL p=12, PACKED`: **3.1 KB** (3.2 KB retained) vs 1.44 MB exact (**0.21%**)
 - `HLL p=14, PACKED`: **12.3 KB** (12.4 KB retained) vs 1.44 MB exact (**0.85%**)
