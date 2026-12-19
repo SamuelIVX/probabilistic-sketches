@@ -24,7 +24,7 @@ Measured on macOS (Apple Silicon, arm64), Temurin JDK 25, JMH 1.37 (`-wi 5 -i 5 
 
 ### Memory vs exact oracle (16,384 items)
 
-From `results/memory.csv` (includes Cuckoo/CMS retained workspace arrays in `sizeInBytes()`; `MergingDigest.sizeInBytes()` excludes its `boolean[] bufferUniform` array, reflected in the JOL retained column):
+From [docs/results/memory.csv](docs/results/memory.csv) (includes Cuckoo/CMS retained workspace arrays in `sizeInBytes()`; `MergingDigest.sizeInBytes()` excludes its `boolean[] bufferUniform` array, reflected in the JOL retained column):
 
 - `HLL p=12, PACKED`: **3.1 KB** (3.2 KB retained) vs 1.44 MB exact (**0.21%**)
 - `HLL p=14, PACKED`: **12.3 KB** (12.4 KB retained) vs 1.44 MB exact (**0.85%**)
@@ -58,7 +58,16 @@ After the initial baseline (`results/jmh.csv`), we removed per-call allocations 
 | `TDigestBenchmark.add` (`compression=50`) | 11.64M ops/s | **14.34M ops/s** | **1.23×** (batch=65,536) | 54.5 B/op |
 | `ExactBaselineBenchmark.quantileAdd` | OOM (>3.2 GB) | **783.81M ops/s** | Fixed (batch=65,536) | 16.0 B/op |
 
-All HLL, CMS, Cuckoo, Bloom, and Hash benchmarks recorded **0 GC pauses** (`gc.count = 0`). Single-threaded `HarnessMain --trials 20 --max-n 10000` also dropped from over 5 minutes (cancelled) to under 10 seconds by caching deterministic exact-oracle builds and reusing a scratch `byte[8]` buffer.
+All HLL, CMS, Cuckoo, Bloom, and Hash benchmarks in [docs/results/final-jmh.csv](docs/results/final-jmh.csv) recorded **0 GC pauses** (`gc.count = 0`). Single-threaded `HarnessMain --trials 20 --max-n 10000` also dropped from over 5 minutes (cancelled) to under 10 seconds by caching deterministic exact-oracle builds and reusing a scratch `byte[8]` buffer.
+
+### Empirical error plots
+
+Generated from a quick single-threaded run (`HarnessMain results 42 --trials 20 --max-n 10000`) via `analysis/plot_*.py`:
+
+![HyperLogLog empirical error vs 1.04/sqrt(m)](docs/results/hll.png)
+![Count-Min Sketch over-count distribution](docs/results/cms.png)
+![Cuckoo filter false-positive rate vs load factor](docs/results/cuckoo.png)
+![t-digest rank error vs equal-memory histogram](docs/results/tdigest.png)
 
 ## How to run
 

@@ -22,4 +22,4 @@ venv/
 .DS_Store
 
 # Generated results
-results/
+/results/
