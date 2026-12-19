@@ -113,6 +113,40 @@ public class HyperLogLog implements CardinalitySketch {
     }
 
     /**
+     * Merges {@code other} into this sketch using element-wise register maximum. Both sketches must
+     * have the same precision {@code p} and use the same hash function/seed for accurate estimates.
+     * Supports merging across {@code BYTE} and {@code PACKED} backends.
+     *
+     * @param other non-null sketch with identical precision {@code p}
+     * @throws NullPointerException if {@code other} is null
+     * @throws IllegalArgumentException if {@code other} has a different precision
+     */
+    public void merge(HyperLogLog other) {
+        Objects.requireNonNull(other, "other must not be null");
+        if (other.p != this.p) {
+            throw new IllegalArgumentException(
+                    "precision mismatch: this p=" + this.p + ", other p=" + other.p);
+        }
+        if (this.backend == Backend.BYTE && other.backend == Backend.BYTE) {
+            for (int j = 0; j < m; j++) {
+                int a = this.byteRegisters[j] & 0xFF;
+                int b = other.byteRegisters[j] & 0xFF;
+                if (b > a) {
+                    this.byteRegisters[j] = (byte) b;
+                }
+            }
+            return;
+        }
+        for (int j = 0; j < m; j++) {
+            int a = this.getRegister(j);
+            int b = other.getRegister(j);
+            if (b > a) {
+                this.setRegister(j, b);
+            }
+        }
+    }
+
+    /**
      * Returns the register value at {@code idx} in {@code [0, m)}. Exposed for packed-vs-byte
      * equivalence verification.
      *
