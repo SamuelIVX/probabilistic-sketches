@@ -1,0 +1,129 @@
+package dev.samhb.sketches.cuckoo;
+
+import dev.samhb.sketches.core.MembershipFilter;
+import dev.samhb.sketches.hashing.Hasher;
+import java.util.Objects;
+
+/**
+ * Standard Bloom filter baseline backed by a primitive {@code long[]} bitset with
+ * Kirsch-Mitzenmacher double hashing. Paired with {@link CuckooFilter} for space, lookup, and
+ * deletion comparisons.
+ */
+public final class BloomFilter implements MembershipFilter {
+    private static final double LN2 = Math.log(2.0);
+    private static final double LN2_SQ = LN2 * LN2;
+
+    private final long[] words;
+    private final long bitCount;
+    private final int hashCount;
+    private final Hasher hasher;
+    private final long[] hashOut = new long[2];
+
+    /**
+     * Creates a Bloom filter sized for {@code expectedInsertions} at target false-positive rate
+     * {@code targetFpRate}.
+     *
+     * @param expectedInsertions expected distinct keys (&gt; 0)
+     * @param targetFpRate target false-positive probability in {@code (0, 1)}
+     * @param hasher non-null 128-bit hasher
+     */
+    public BloomFilter(long expectedInsertions, double targetFpRate, Hasher hasher) {
+        if (expectedInsertions <= 0L) {
+            throw new IllegalArgumentException(
+                    "expectedInsertions must be positive: " + expectedInsertions);
+        }
+        if (!(targetFpRate > 0.0 && targetFpRate < 1.0)) {
+            throw new IllegalArgumentException(
+                    "targetFpRate must be in (0, 1): " + targetFpRate);
+        }
+        this.hasher = Objects.requireNonNull(hasher, "hasher must not be null");
+
+        double rawBits = -expectedInsertions * Math.log(targetFpRate) / LN2_SQ;
+        long bits = Math.max(64L, (long) Math.ceil(rawBits));
+        long numWords = (bits - 1L) / Long.SIZE + 1L;
+        if (numWords > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    "required bitset exceeds max array length: " + numWords);
+        }
+        this.words = new long[(int) numWords];
+        this.bitCount = (long) words.length * Long.SIZE;
+        this.hashCount = Math.max(1, (int) Math.round(((double) this.bitCount / expectedInsertions) * LN2));
+    }
+
+    @Override
+    public void add(byte[] key) {
+        Objects.requireNonNull(key, "key must not be null");
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
+        for (int i = 0; i < hashCount; i++) {
+            int bit = (int) Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
+            words[bit >>> 6] |= 1L << bit;
+        }
+    }
+
+    @Override
+    public boolean mightContain(byte[] key) {
+        Objects.requireNonNull(key, "key must not be null");
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
+        for (int i = 0; i < hashCount; i++) {
+            int bit = (int) Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
+            if ((words[bit >>> 6] & (1L << bit)) == 0L) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Standard Bloom filters cannot delete items safely without risking false negatives.
+     *
+     * @throws UnsupportedOperationException always
+     */
+    @Override
+    public boolean delete(byte[] key) {
+        throw new UnsupportedOperationException("BloomFilter does not support delete");
+    }
+
+    /**
+     * Merges {@code other} into this filter via bitwise OR. Both filters must share identical bit
+     * count, hash count, and hash function/seed.
+     *
+     * @param other non-null Bloom filter with matching dimensions
+     */
+    public void merge(BloomFilter other) {
+        Objects.requireNonNull(other, "other must not be null");
+        if (other.bitCount != this.bitCount || other.hashCount != this.hashCount) {
+            throw new IllegalArgumentException(
+                    "dimension mismatch: this=("
+                            + this.bitCount
+                            + " bits, k="
+                            + this.hashCount
+                            + "), other=("
+                            + other.bitCount
+                            + " bits, k="
+                            + other.hashCount
+                            + ")");
+        }
+        for (int i = 0; i < words.length; i++) {
+            this.words[i] |= other.words[i];
+        }
+    }
+
+    /** Returns the total number of bits allocated (rounded up to 64-bit words). */
+    public long bitCount() {
+        return bitCount;
+    }
+
+    /** Returns the number of double-hashed bit probes {@code k} per key. */
+    public int hashCount() {
+        return hashCount;
+    }
+
+    @Override
+    public long sizeInBytes() {
+        return (long) words.length * Long.BYTES + (long) hashOut.length * Long.BYTES;
+    }
+}
