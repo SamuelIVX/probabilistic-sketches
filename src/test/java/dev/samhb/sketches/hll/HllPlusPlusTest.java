@@ -1,6 +1,7 @@
 package dev.samhb.sketches.hll;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,5 +81,68 @@ class HllPlusPlusTest {
         }
         assertNotEquals(orig.estimateCardinality(), plus.estimateCardinality(), 1e-6);
         assertEquals(0.0, new HllPlusPlus(10, hasher).estimateCardinality(), 1e-12);
+    }
+
+    @Test
+    void sparseModeMatchesDenseBeforeAndAfterPromotion_andSavesMemoryAtLowCardinality() {
+        Hasher hasher = new Murmur3_128(41L);
+        HllPlusPlus sparse = HllPlusPlus.of(14, "SPARSE", hasher);
+        HllPlusPlus dense = HllPlusPlus.of(14, "PACKED", hasher);
+
+        assertTrue(sparse.isSparse());
+        assertTrue(sparse.sizeInBytes() < dense.sizeInBytes() / 16L);
+
+        // Low cardinality: remains sparse, exact register & estimate parity with dense
+        for (long i = 0; i < 100; i++) {
+            sparse.add(i);
+            dense.add(i);
+        }
+        assertTrue(sparse.isSparse());
+        assertTrue(sparse.sizeInBytes() < dense.sizeInBytes());
+        assertEquals(dense.estimateCardinality(), sparse.estimateCardinality(), 1e-12);
+        for (int j = 0; j < (1 << 14); j++) {
+            assertEquals(dense.getRegister(j), sparse.getRegister(j));
+        }
+
+        // Cross promotion threshold: automatically transitions to PACKED dense registers
+        for (long i = 100; i < 5_000; i++) {
+            sparse.add(i);
+            dense.add(i);
+        }
+        assertFalse(sparse.isSparse());
+        assertEquals(dense.sizeInBytes(), sparse.sizeInBytes());
+        assertEquals(dense.estimateCardinality(), sparse.estimateCardinality(), 1e-12);
+        for (int j = 0; j < (1 << 14); j++) {
+            assertEquals(dense.getRegister(j), sparse.getRegister(j));
+        }
+    }
+
+    @Test
+    void sparseMergeWorksAcrossSparseAndDense_andSelfMergeIsIdempotent() {
+        Hasher hasher = new Murmur3_128(55L);
+        HllPlusPlus s1 = HllPlusPlus.of(12, "SPARSE", hasher);
+        HllPlusPlus s2 = HllPlusPlus.of(12, "SPARSE", hasher);
+        HllPlusPlus ref = HllPlusPlus.of(12, "PACKED", hasher);
+        for (long i = 0; i < 50; i++) {
+            s1.add(i);
+            ref.add(i);
+        }
+        for (long i = 25; i < 75; i++) {
+            s2.add(i);
+            ref.add(i);
+        }
+        s1.merge(s2);
+        assertEquals(ref.estimateCardinality(), s1.estimateCardinality(), 1e-12);
+        double before = s1.estimateCardinality();
+        s1.merge(s1);
+        assertEquals(before, s1.estimateCardinality(), 0.0);
+
+        // Merging dense into sparse promotes cleanly
+        HllPlusPlus s3 = HllPlusPlus.of(12, "SPARSE", hasher);
+        s3.add(999L);
+        ref.add(999L);
+        s3.merge(ref);
+        assertFalse(s3.isSparse());
+        assertEquals(ref.estimateCardinality(), s3.estimateCardinality(), 1e-12);
     }
 }
