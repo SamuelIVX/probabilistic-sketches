@@ -20,6 +20,7 @@ class JmhSmokeTest {
                         .include(HllBenchmark.class.getSimpleName())
                         .include(TDigestBenchmark.class.getSimpleName())
                         .include(CuckooBenchmark.class.getSimpleName())
+                        .include(BloomBenchmark.class.getSimpleName())
                         .include(ExactBaselineBenchmark.class.getSimpleName())
                         .include(HashBenchmark.class.getSimpleName())
                         .param("p", "12")
