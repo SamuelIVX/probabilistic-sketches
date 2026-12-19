@@ -65,6 +65,10 @@ public final class CmsSweep implements Sweep {
     @Override
     public void run(CsvWriter out) {
         Objects.requireNonNull(out, "out must not be null");
+        byte[][] queryKeyBytes = new byte[DEFAULT_QUERY_KEYS.length][];
+        for (int q = 0; q < DEFAULT_QUERY_KEYS.length; q++) {
+            queryKeyBytes[q] = LongCodec.toBytes(DEFAULT_QUERY_KEYS[q]);
+        }
         long cellIdx = 0L;
         for (double theta : thetaValues) {
             long universe = 10_000L;
@@ -94,8 +98,9 @@ public final class CmsSweep implements Sweep {
                         }
                         double sketchNs = Math.max(0.0, System.nanoTime() - t0);
 
-                        for (long keyId : DEFAULT_QUERY_KEYS) {
-                            byte[] kBytes = LongCodec.toBytes(keyId);
+                        for (int q = 0; q < DEFAULT_QUERY_KEYS.length; q++) {
+                            long keyId = DEFAULT_QUERY_KEYS[q];
+                            byte[] kBytes = queryKeyBytes[q];
                             long overcount = cms.estimateCount(kBytes) - oracle.count(kBytes);
                             String config =
                                     "eps=" + eps + ";delta=" + delta + ";theta=" + theta + ";key=" + keyId;

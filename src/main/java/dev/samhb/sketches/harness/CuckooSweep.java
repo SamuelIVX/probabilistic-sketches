@@ -51,9 +51,26 @@ public final class CuckooSweep implements Sweep {
         return trials;
     }
 
+    private static final long EXACT_PREFIX_LIMIT = 16_384L;
+
     @Override
     public void run(CsvWriter out) {
         Objects.requireNonNull(out, "out must not be null");
+        byte[] buf = new byte[Long.BYTES];
+        int exactLimit = (int) Math.min(EXACT_PREFIX_LIMIT, Math.max(tableCapacity * 2L, EXACT_PREFIX_LIMIT));
+        long[] exactBytesByCount = new long[exactLimit + 1];
+        double[] exactNsByCount = new double[exactLimit + 1];
+        CardinalityOracle prefixOracle = new CardinalityOracle();
+        double cumulativeExactNs = 0.0;
+        for (int i = 1; i <= exactLimit; i++) {
+            LongCodec.writeBytes(i - 1L, buf);
+            long e0 = System.nanoTime();
+            prefixOracle.add(buf);
+            cumulativeExactNs += Math.max(0.0, System.nanoTime() - e0);
+            exactBytesByCount[i] = prefixOracle.sizeInBytes();
+            exactNsByCount[i] = cumulativeExactNs;
+        }
+
         long cellIdx = 0L;
         for (int f : fValues) {
             CuckooParams params = new CuckooParams(f, BUCKET_SIZE);
@@ -68,27 +85,20 @@ public final class CuckooSweep implements Sweep {
                 int nextTargetIdx = 0;
                 double failureLoad = Double.NaN;
                 double sketchNs = 0.0;
-                double exactNs = 0.0;
                 long maxAttempt = slots + 1_000L;
 
-                CardinalityOracle oracle = new CardinalityOracle();
-
                 for (long i = 0; i < maxAttempt; i++) {
-                    byte[] k = LongCodec.toBytes(i);
+                    LongCodec.writeBytes(i, buf);
                     long s0 = System.nanoTime();
                     try {
-                        filter.add(k);
+                        filter.add(buf);
                         sketchNs += Math.max(0.0, System.nanoTime() - s0);
                         inserted++;
-                        if (inserted <= 16_384L) {
-                            long e0 = System.nanoTime();
-                            oracle.add(k);
-                            exactNs += Math.max(0.0, System.nanoTime() - e0);
-                        }
                     } catch (CuckooFilter.InsertionFailure e) {
                         sketchNs += Math.max(0.0, System.nanoTime() - s0);
                         failureLoad = e.loadFactor();
-                        double fpRate = measureFpRate(filter, queryCount, maxAttempt);
+                        int capped = (int) Math.min(inserted, exactLimit);
+                        double fpRate = measureFpRate(filter, queryCount, maxAttempt, buf);
                         double predicted = params.predictedFpRate(failureLoad);
                         String config = "f=" + f + ";b=" + BUCKET_SIZE + ";alpha=failure";
                         out.writeResult(
@@ -101,16 +111,17 @@ public final class CuckooSweep implements Sweep {
                                         fpRate,
                                         failureLoad,
                                         filter.sizeInBytes(),
-                                        oracle.sizeInBytes(),
+                                        exactBytesByCount[capped],
                                         inserted,
                                         sketchNs,
-                                        exactNs));
+                                        exactNsByCount[capped]));
                         break;
                     }
 
                     double alpha = filter.loadFactor();
                     while (nextTargetIdx < LOAD_TARGETS.length && alpha >= LOAD_TARGETS[nextTargetIdx]) {
-                        double fpRate = measureFpRate(filter, queryCount, maxAttempt);
+                        int capped = (int) Math.min(inserted, exactLimit);
+                        double fpRate = measureFpRate(filter, queryCount, maxAttempt, buf);
                         double predicted = params.predictedFpRate(alpha);
                         String config = "f=" + f + ";b=" + BUCKET_SIZE + ";alpha=" + LOAD_TARGETS[nextTargetIdx];
                         out.writeResult(
@@ -123,10 +134,10 @@ public final class CuckooSweep implements Sweep {
                                         fpRate,
                                         Double.NaN,
                                         filter.sizeInBytes(),
-                                        oracle.sizeInBytes(),
+                                        exactBytesByCount[capped],
                                         inserted,
                                         sketchNs,
-                                        exactNs));
+                                        exactNsByCount[capped]));
                         nextTargetIdx++;
                     }
                 }
@@ -135,10 +146,12 @@ public final class CuckooSweep implements Sweep {
         }
     }
 
-    private static double measureFpRate(CuckooFilter filter, long queryCount, long probeBase) {
+    private static double measureFpRate(
+            CuckooFilter filter, long queryCount, long probeBase, byte[] buf) {
         long fps = 0L;
         for (long q = 0; q < queryCount; q++) {
-            if (filter.mightContain(LongCodec.toBytes(probeBase + q))) {
+            LongCodec.writeBytes(probeBase + q, buf);
+            if (filter.mightContain(buf)) {
                 fps++;
             }
         }

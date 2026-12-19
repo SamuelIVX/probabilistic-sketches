@@ -1,9 +1,12 @@
 package dev.samhb.sketches.harness;
 
+import dev.samhb.sketches.core.LongCodec;
 import dev.samhb.sketches.hashing.Hasher;
 import dev.samhb.sketches.hashing.Murmur3_128;
 import dev.samhb.sketches.hll.HyperLogLog;
 import dev.samhb.sketches.oracle.CardinalityOracle;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /** HyperLogLog parameter sweep over precision {@code p} and true cardinality {@code n}. */
@@ -46,9 +49,13 @@ public final class HllSweep implements Sweep {
         return trials;
     }
 
+    private record ExactCardinality(long distinctCount, long bytes, double nanos) {}
+
     @Override
     public void run(CsvWriter out) {
         Objects.requireNonNull(out, "out must not be null");
+        Map<Long, ExactCardinality> exactCache = new HashMap<>();
+        byte[] buf = new byte[Long.BYTES];
         long cellIdx = 0L;
         for (int p : pValues) {
             int m = 1 << p;
@@ -56,6 +63,10 @@ public final class HllSweep implements Sweep {
                 String regime = regimeLabel(m, n);
                 double predicted = predictedStdError(m, n);
                 String config = "p=" + p + ";n=" + n + ";regime=" + regime;
+                ExactCardinality exact =
+                        (n <= 100_000L)
+                                ? exactCache.computeIfAbsent(n, count -> measureExact(count, buf))
+                                : new ExactCardinality(n, -1L, Double.NaN);
                 for (int t = 0; t < trials; t++) {
                     long seed = mixSeed(baseSeed, cellIdx, t);
                     Hasher hasher = new Murmur3_128(seed);
@@ -68,23 +79,7 @@ public final class HllSweep implements Sweep {
                     double est = hll.estimateCardinality();
                     double sketchNs = Math.max(0.0, System.nanoTime() - t0);
 
-                    // Compute exact oracle cardinality, footprint, and timing on moderate cardinalities;
-                    // mark unavailable timing as NaN (never misleading 0.0) when skipped for huge n.
-                    long exactCount = n;
-                    long exactBytes = -1L;
-                    double exactNs = Double.NaN;
-                    if (n <= 100_000L) {
-                        CardinalityOracle oracle = new CardinalityOracle();
-                        long e0 = System.nanoTime();
-                        for (long i = 0; i < n; i++) {
-                            oracle.add(dev.samhb.sketches.core.LongCodec.toBytes(i));
-                        }
-                        exactCount = oracle.distinctCount();
-                        exactBytes = oracle.sizeInBytes();
-                        exactNs = Math.max(0.0, System.nanoTime() - e0);
-                    }
-
-                    double relError = (est - exactCount) / (double) exactCount;
+                    double relError = (est - exact.distinctCount()) / (double) exact.distinctCount();
                     out.writeResult(
                             new TrialResult(
                                     name(),
@@ -95,14 +90,25 @@ public final class HllSweep implements Sweep {
                                     relError,
                                     Double.NaN,
                                     hll.sizeInBytes(),
-                                    exactBytes,
+                                    exact.bytes(),
                                     n,
                                     sketchNs,
-                                    exactNs));
+                                    exact.nanos()));
                 }
                 cellIdx++;
             }
         }
+    }
+
+    private static ExactCardinality measureExact(long n, byte[] buf) {
+        CardinalityOracle oracle = new CardinalityOracle();
+        long e0 = System.nanoTime();
+        for (long i = 0; i < n; i++) {
+            LongCodec.writeBytes(i, buf);
+            oracle.add(buf);
+        }
+        double exactNs = Math.max(0.0, System.nanoTime() - e0);
+        return new ExactCardinality(oracle.distinctCount(), oracle.sizeInBytes(), exactNs);
     }
 
     static double predictedStdError(int m, long n) {
