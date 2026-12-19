@@ -226,4 +226,3 @@ class CountMinSketchTest {
         assertThrows(IllegalArgumentException.class, () -> a.merge(wrongDim));
     }
 }
-}
