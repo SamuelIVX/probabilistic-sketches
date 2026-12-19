@@ -180,4 +180,50 @@ class CountMinSketchTest {
         assertThrows(NullPointerException.class, () -> longCms.add((byte[]) null));
         assertThrows(NullPointerException.class, () -> longCms.estimateCount(null));
     }
+
+    @Test
+    void mergeMatchesSinglePassUnion_acrossBackends_andFailsClosedOnOverflow() {
+        CmsDimensions dim = CmsDimensions.of(0.05, 0.05);
+        Hasher h = new Murmur3_128(21L);
+        CountMinSketch union = CountMinSketch.of(dim, h, 0, "LONG");
+        CountMinSketch a = CountMinSketch.of(dim, h, 0, "LONG");
+        CountMinSketch b = CountMinSketch.of(dim, h, 0, "INT");
+
+        for (long i = 0; i < 2_000; i++) {
+            byte[] k = LongCodec.toBytes(i % 150);
+            union.add(k);
+            if ((i & 1) == 0) {
+                a.add(k);
+            } else {
+                b.add(k);
+            }
+        }
+        a.merge(b);
+        for (long i = 0; i < 150; i++) {
+            byte[] k = LongCodec.toBytes(i);
+            assertEquals(union.estimateCount(k), a.estimateCount(k));
+        }
+
+        // Self-merge doubles counts
+        byte[] probe = LongCodec.toBytes(7L);
+        long before = b.estimateCount(probe);
+        b.merge(b);
+        assertEquals(before * 2L, b.estimateCount(probe));
+
+        // Fail-closed INT overflow leaves target unmutated
+        CountMinSketch target = CountMinSketch.of(new CmsDimensions(16, 4), h, 0, "INT");
+        CountMinSketch src = CountMinSketch.of(new CmsDimensions(16, 4), h, 0, "INT");
+        target.setIntCellForTest(0, 0, 10);
+        src.setIntCellForTest(0, 0, 5);
+        target.setIntCellForTest(3, 15, Integer.MAX_VALUE);
+        src.setIntCellForTest(3, 15, 1);
+        assertThrows(ArithmeticException.class, () -> target.merge(src));
+        assertEquals(10L, target.getCell(0, 0));
+
+        // Validation
+        assertThrows(NullPointerException.class, () -> a.merge(null));
+        CountMinSketch wrongDim = CountMinSketch.of(new CmsDimensions(16, 4), h, 0, "LONG");
+        assertThrows(IllegalArgumentException.class, () -> a.merge(wrongDim));
+    }
+}
 }

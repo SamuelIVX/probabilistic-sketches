@@ -136,6 +136,39 @@ class HyperLogLogTest {
         assertThrows(NullPointerException.class, () -> b.add((byte[]) null));
     }
 
+    @Test
+    void mergeMatchesSinglePassUnion_acrossByteAndPacked_andValidatesArgs() {
+        Hasher hasher = new Murmur3_128(19L);
+        HyperLogLog union = HyperLogLog.of(10, "BYTE", hasher);
+        HyperLogLog a = HyperLogLog.of(10, "BYTE", hasher);
+        HyperLogLog b = HyperLogLog.of(10, "PACKED", hasher);
+
+        for (long i = 0; i < 5_000; i++) {
+            union.add(i);
+            if (i < 3_000) {
+                a.add(i);
+            }
+            if (i >= 2_000) {
+                b.add(i);
+            }
+        }
+        a.merge(b);
+        for (int j = 0; j < (1 << 10); j++) {
+            assertEquals(union.getRegister(j), a.getRegister(j), "mismatch at j=" + j);
+        }
+        assertEquals(union.estimateCardinality(), a.estimateCardinality(), 1e-12);
+
+        // Self-merge is idempotent
+        double before = a.estimateCardinality();
+        a.merge(a);
+        assertEquals(before, a.estimateCardinality(), 0.0);
+
+        // Validation
+        assertThrows(NullPointerException.class, () -> a.merge(null));
+        HyperLogLog wrongP = HyperLogLog.of(8, "BYTE", hasher);
+        assertThrows(IllegalArgumentException.class, () -> a.merge(wrongP));
+    }
+
     private static void assertStandardErrorWithin15Pct(int p, long trueCardinality, int trials) {
         int m = 1 << p;
         double predicted = 1.04 / Math.sqrt(m);

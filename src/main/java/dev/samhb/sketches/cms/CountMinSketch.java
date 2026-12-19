@@ -149,6 +149,56 @@ public class CountMinSketch implements FrequencySketch {
         return (long) d * (long) w * bytesPerCell + (long) hashOut.length * Long.BYTES;
     }
 
+    /**
+     * Merges {@code other}'s counter table into this sketch via element-wise summation. Fails
+     * closed before mutating any cell if any sum would overflow the target backend. Supports
+     * merging across {@code LONG} and {@code INT} backends; callers must ensure both sketches share
+     * the same hash function/seed. Does not merge the optional {@link #heavyHitters()} cache.
+     *
+     * @param other non-null sketch with identical dimensions {@code (w, d)}
+     * @throws NullPointerException if {@code other} is null
+     * @throws IllegalArgumentException if dimensions differ
+     * @throws ArithmeticException if any cell sum would overflow {@code this} backend
+     */
+    public void merge(CountMinSketch other) {
+        Objects.requireNonNull(other, "other must not be null");
+        if (other.w != this.w || other.d != this.d) {
+            throw new IllegalArgumentException(
+                    "dimension mismatch: this=("
+                            + this.w
+                            + "x"
+                            + this.d
+                            + "), other=("
+                            + other.w
+                            + "x"
+                            + other.d
+                            + ")");
+        }
+        int total = w * d;
+        if (this.backend == Backend.INT) {
+            for (int idx = 0; idx < total; idx++) {
+                long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
+                long sum = (long) this.intTable[idx] + rhs;
+                if (sum > Integer.MAX_VALUE || sum < Integer.MIN_VALUE) {
+                    throw new ArithmeticException("INT counter overflow on merge at cell " + idx);
+                }
+            }
+            for (int idx = 0; idx < total; idx++) {
+                long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
+                this.intTable[idx] += (int) rhs;
+            }
+            return;
+        }
+        for (int idx = 0; idx < total; idx++) {
+            long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
+            Math.addExact(this.longTable[idx], rhs);
+        }
+        for (int idx = 0; idx < total; idx++) {
+            long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
+            this.longTable[idx] += rhs;
+        }
+    }
+
     protected final long getCell(int row, int col) {
         int idx = row * w + col;
         return (backend == Backend.LONG) ? longTable[idx] : intTable[idx];
