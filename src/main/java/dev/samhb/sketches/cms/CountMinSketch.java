@@ -24,8 +24,9 @@ public class CountMinSketch implements FrequencySketch {
     protected final Backend backend;
     protected final Hasher hasher;
     protected final HeavyHitters top;
-    private final long[][] longTable;
-    private final int[][] intTable;
+    protected final long[] hashOut = new long[2];
+    private final long[] longTable;
+    private final int[] intTable;
 
     /**
      * Creates a Count-Min Sketch using the default {@code LONG} counter backend.
@@ -50,12 +51,13 @@ public class CountMinSketch implements FrequencySketch {
         this.d = dim.depth();
         this.mask = w - 1;
         this.top = new HeavyHitters(topK);
+        int totalCells = Math.multiplyExact(d, w);
         if (backend == Backend.LONG) {
-            this.longTable = new long[d][w];
+            this.longTable = new long[totalCells];
             this.intTable = null;
         } else {
             this.longTable = null;
-            this.intTable = new int[d][w];
+            this.intTable = new int[totalCells];
         }
     }
 
@@ -84,24 +86,34 @@ public class CountMinSketch implements FrequencySketch {
     @Override
     public void add(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        long h1 = h[0];
-        long h2 = h[1] | 1L;
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
 
         if (backend == Backend.INT) {
             // Fail closed before mutating any row if any target cell would overflow Integer.MAX_VALUE.
-            for (int i = 0; i < d; i++) {
+            for (int i = 0, base = 0; i < d; i++, base += w) {
                 int col = (int) (h1 + (long) i * h2) & mask;
-                if (intTable[i][col] == Integer.MAX_VALUE) {
+                if (intTable[base + col] == Integer.MAX_VALUE) {
                     throw new ArithmeticException("INT counter overflow at row " + i);
                 }
             }
+            long minAfter = Long.MAX_VALUE;
+            for (int i = 0, base = 0; i < d; i++, base += w) {
+                int idx = base + ((int) (h1 + (long) i * h2) & mask);
+                int updated = ++intTable[idx];
+                if (updated < minAfter) {
+                    minAfter = updated;
+                }
+            }
+            top.offer(key, minAfter);
+            return;
         }
 
         long minAfter = Long.MAX_VALUE;
-        for (int i = 0; i < d; i++) {
-            int col = (int) (h1 + (long) i * h2) & mask;
-            long updated = incrementCell(i, col);
+        for (int i = 0, base = 0; i < d; i++, base += w) {
+            int idx = base + ((int) (h1 + (long) i * h2) & mask);
+            long updated = ++longTable[idx];
             if (updated < minAfter) {
                 minAfter = updated;
             }
@@ -112,9 +124,9 @@ public class CountMinSketch implements FrequencySketch {
     @Override
     public long estimateCount(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        long h1 = h[0];
-        long h2 = h[1] | 1L;
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
         long min = Long.MAX_VALUE;
         for (int i = 0; i < d; i++) {
             int col = (int) (h1 + (long) i * h2) & mask;
@@ -138,19 +150,21 @@ public class CountMinSketch implements FrequencySketch {
     }
 
     protected final long getCell(int row, int col) {
-        return (backend == Backend.LONG) ? longTable[row][col] : intTable[row][col];
+        int idx = row * w + col;
+        return (backend == Backend.LONG) ? longTable[idx] : intTable[idx];
     }
 
     final void setIntCellForTest(int row, int col, int value) {
-        intTable[row][col] = value;
+        intTable[row * w + col] = value;
     }
 
     protected final long incrementCell(int row, int col) {
+        int idx = row * w + col;
         if (backend == Backend.LONG) {
-            return ++longTable[row][col];
+            return ++longTable[idx];
         }
-        int next = Math.addExact(intTable[row][col], 1);
-        intTable[row][col] = next;
+        int next = Math.addExact(intTable[idx], 1);
+        intTable[idx] = next;
         return next;
     }
 }

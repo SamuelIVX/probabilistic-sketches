@@ -29,6 +29,25 @@ public interface Hasher {
     long[] hash128(byte[] data, int off, int len);
 
     /**
+     * Computes a 128-bit hash {@code [low, high]} of {@code data[off .. off + len)} into
+     * caller-provided {@code out[0..1]} without allocating when supported by the implementation.
+     *
+     * @param data non-null input byte array
+     * @param off starting offset (&gt;= 0)
+     * @param len slice length (&gt;= 0, {@code off + len <= data.length})
+     * @param out destination array of length at least 2
+     * @throws IllegalArgumentException if {@code out} is null or shorter than 2
+     */
+    default void hash128(byte[] data, int off, int len, long[] out) {
+        if (out == null || out.length < 2) {
+            throw new IllegalArgumentException("out must be non-null with length >= 2");
+        }
+        long[] res = hash128(data, off, len);
+        out[0] = res[0];
+        out[1] = res[1];
+    }
+
+    /**
      * Convenience helper for 64-bit integer keys using canonical big-endian encoding.
      *
      * @param key primitive 64-bit key

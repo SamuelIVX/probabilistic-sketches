@@ -44,6 +44,10 @@ public final class CuckooFilter implements MembershipFilter {
     private final FingerprintTable table;
     private final Hasher hasher;
     private final Random rng;
+    private final long[] hashOut = new long[2];
+    private final int[] kickBuckets = new int[MAX_KICKS];
+    private final int[] kickSlots = new int[MAX_KICKS];
+    private final int[] kickOldFps = new int[MAX_KICKS];
     private long inserted;
 
     /**
@@ -89,9 +93,9 @@ public final class CuckooFilter implements MembershipFilter {
     @Override
     public void add(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        int fp = fingerprintFromHash(h[1]);
-        int i1 = (int) h[0] & mask;
+        hasher.hash128(key, 0, key.length, hashOut);
+        int fp = fingerprintFromHash(hashOut[1]);
+        int i1 = (int) hashOut[0] & mask;
         int i2 = alternateBucket(i1, fp);
 
         if (table.tryInsert(i1, fp) || table.tryInsert(i2, fp)) {
@@ -100,9 +104,6 @@ public final class CuckooFilter implements MembershipFilter {
         }
 
         int i = rng.nextBoolean() ? i1 : i2;
-        int[] kickBuckets = new int[MAX_KICKS];
-        int[] kickSlots = new int[MAX_KICKS];
-        int[] kickOldFps = new int[MAX_KICKS];
 
         for (int n = 0; n < MAX_KICKS; n++) {
             int slot = rng.nextInt(b);
@@ -126,9 +127,9 @@ public final class CuckooFilter implements MembershipFilter {
     @Override
     public boolean mightContain(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        int fp = fingerprintFromHash(h[1]);
-        int i1 = (int) h[0] & mask;
+        hasher.hash128(key, 0, key.length, hashOut);
+        int fp = fingerprintFromHash(hashOut[1]);
+        int i1 = (int) hashOut[0] & mask;
         int i2 = alternateBucket(i1, fp);
         return table.contains(i1, fp) || table.contains(i2, fp);
     }
@@ -136,9 +137,9 @@ public final class CuckooFilter implements MembershipFilter {
     @Override
     public boolean delete(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        int fp = fingerprintFromHash(h[1]);
-        int i1 = (int) h[0] & mask;
+        hasher.hash128(key, 0, key.length, hashOut);
+        int fp = fingerprintFromHash(hashOut[1]);
+        int i1 = (int) hashOut[0] & mask;
         int i2 = alternateBucket(i1, fp);
         if (table.removeOne(i1, fp) || table.removeOne(i2, fp)) {
             inserted--;

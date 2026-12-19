@@ -24,13 +24,44 @@ public final class Murmur3_128 implements Hasher {
 
     @Override
     public long hash64(byte[] data, int off, int len) {
-        return hash128(data, off, len)[0];
+        Objects.requireNonNull(data, "data must not be null");
+        Objects.checkFromIndexSize(off, len, data.length);
+        return hashCore(data, off, len, null);
     }
 
     @Override
     public long[] hash128(byte[] data, int off, int len) {
+        long[] out = new long[2];
+        hash128(data, off, len, out);
+        return out;
+    }
+
+    @Override
+    public void hash128(byte[] data, int off, int len, long[] out) {
+        if (out == null || out.length < 2) {
+            throw new IllegalArgumentException("out must be non-null with length >= 2");
+        }
         Objects.requireNonNull(data, "data must not be null");
         Objects.checkFromIndexSize(off, len, data.length);
+        hashCore(data, off, len, out);
+    }
+
+    @Override
+    public long hashLong(long key) {
+        long k1 = Long.reverseBytes(key);
+        k1 *= C1;
+        k1 = Long.rotateLeft(k1, 31);
+        k1 *= C2;
+        long h1 = (seed ^ k1) ^ 8L;
+        long h2 = seed ^ 8L;
+        h1 += h2;
+        h2 += h1;
+        h1 = fmix64(h1);
+        h2 = fmix64(h2);
+        return h1 + h2;
+    }
+
+    private long hashCore(byte[] data, int off, int len, long[] out) {
 
         long h1 = seed;
         long h2 = seed;
@@ -94,7 +125,11 @@ public final class Murmur3_128 implements Hasher {
         h1 += h2;
         h2 += h1;
 
-        return new long[] {h1, h2};
+        if (out != null) {
+            out[0] = h1;
+            out[1] = h2;
+        }
+        return h1;
     }
 
     @Override

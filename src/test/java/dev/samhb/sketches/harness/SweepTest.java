@@ -158,6 +158,9 @@ class SweepTest {
         assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--trials", "0"}));
         assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--max-n", "-5"}));
         assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--sweeps", "unknown"}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new HarnessMain.Config(Path.of("out"), 42L, null, null, java.util.Set.of("typo")));
     }
 
     private static List<String> deterministicColumns(Path csv) throws IOException {
