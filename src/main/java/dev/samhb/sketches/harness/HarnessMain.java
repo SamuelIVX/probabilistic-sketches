@@ -28,6 +28,11 @@ public final class HarnessMain {
             if (sweeps.isEmpty()) {
                 throw new IllegalArgumentException("sweeps must not be empty");
             }
+            for (String sweep : sweeps) {
+                if (!ALL_SWEEPS.contains(sweep)) {
+                    throw new IllegalArgumentException("unknown sweep: " + sweep);
+                }
+            }
             sweeps = Set.copyOf(sweeps);
         }
     }
@@ -64,6 +69,8 @@ public final class HarnessMain {
     /**
      * Parses positional {@code [outputDir] [baseSeed]} and optional named flags
      * ({@code --out}, {@code --seed}, {@code --trials}, {@code --max-n}, {@code --sweeps}).
+     * {@code --max-n} caps HLL, CMS, and t-digest workloads; Cuckoo retains its fixed table
+     * capacity ({@code 16_384}) and query count ({@code 50_000}).
      *
      * @param args CLI arguments
      * @return validated {@link Config}

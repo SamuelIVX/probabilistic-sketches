@@ -10,6 +10,7 @@ import dev.samhb.sketches.core.LongCodec;
 import dev.samhb.sketches.core.Sketch;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class HasherTest {
@@ -162,6 +163,22 @@ class HasherTest {
         }
         assertThrows(IllegalArgumentException.class, () -> LongCodec.writeBytes(1L, null));
         assertThrows(IllegalArgumentException.class, () -> LongCodec.writeBytes(1L, new byte[7]));
+    }
+
+    @Test
+    void hash128IntoOutAndHashLongMatchAllocatingPaths() {
+        byte[] sample = "probabilistic-sketches-zero-alloc-check".getBytes(StandardCharsets.UTF_8);
+        long[] out = new long[2];
+        for (Hasher hasher : List.of(new Murmur3_128(42L), new XxHash64(42L))) {
+            hasher.hash128(sample, 0, sample.length, out);
+            assertArrayEquals(hasher.hash128(sample, 0, sample.length), out);
+            assertThrows(IllegalArgumentException.class, () -> hasher.hash128(sample, 0, sample.length, null));
+            assertThrows(IllegalArgumentException.class, () -> hasher.hash128(sample, 0, sample.length, new long[1]));
+
+            for (long v : new long[] {0L, 1L, -1L, Long.MIN_VALUE, Long.MAX_VALUE, 0x0102030405060708L}) {
+                assertEquals(hasher.hash64(LongCodec.toBytes(v), 0, 8), hasher.hashLong(v));
+            }
+        }
     }
 
     private record StubSketch(Hasher hasher, long[] sink, int slot) implements Sketch {

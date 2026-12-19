@@ -33,9 +33,31 @@ public final class XxHash64 implements Hasher {
 
     @Override
     public long[] hash128(byte[] data, int off, int len) {
-        long low = hashWithSeed(data, off, len, seed);
-        long high = hashWithSeed(data, off, len, seed ^ PRIME64_1);
-        return new long[] {low, high};
+        long[] out = new long[2];
+        hash128(data, off, len, out);
+        return out;
+    }
+
+    @Override
+    public void hash128(byte[] data, int off, int len, long[] out) {
+        if (out == null || out.length < 2) {
+            throw new IllegalArgumentException("out must be non-null with length >= 2");
+        }
+        out[0] = hashWithSeed(data, off, len, seed);
+        out[1] = hashWithSeed(data, off, len, seed ^ PRIME64_1);
+    }
+
+    @Override
+    public long hashLong(long key) {
+        long h64 = seed + PRIME64_5 + Long.BYTES;
+        h64 ^= round(0L, Long.reverseBytes(key));
+        h64 = Long.rotateLeft(h64, 27) * PRIME64_1 + PRIME64_4;
+        h64 ^= h64 >>> 33;
+        h64 *= PRIME64_2;
+        h64 ^= h64 >>> 29;
+        h64 *= PRIME64_3;
+        h64 ^= h64 >>> 32;
+        return h64;
     }
 
     @Override

@@ -8,6 +8,8 @@ import java.util.Objects;
  * {@code d} hashed cells for a key, reducing over-count without extra memory.
  */
 public final class ConservativeCountMin extends CountMinSketch {
+    private final int[] scratchCols;
+
     /**
      * Creates a conservative-update Count-Min Sketch using the default {@code LONG} backend.
      *
@@ -16,11 +18,12 @@ public final class ConservativeCountMin extends CountMinSketch {
      * @param topK bounded heavy-hitters capacity (&gt;= 0)
      */
     public ConservativeCountMin(CmsDimensions dim, Hasher hasher, int topK) {
-        super(dim, hasher, topK, Backend.LONG);
+        this(dim, hasher, topK, Backend.LONG);
     }
 
     private ConservativeCountMin(CmsDimensions dim, Hasher hasher, int topK, Backend backend) {
         super(dim, hasher, topK, backend);
+        this.scratchCols = new int[d];
     }
 
     /**
@@ -40,11 +43,11 @@ public final class ConservativeCountMin extends CountMinSketch {
     @Override
     public void add(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        long[] h = hasher.hash128(key, 0, key.length);
-        long h1 = h[0];
-        long h2 = h[1] | 1L;
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
 
-        int[] cols = new int[d];
+        int[] cols = scratchCols;
         long min = Long.MAX_VALUE;
         for (int i = 0; i < d; i++) {
             int col = (int) (h1 + (long) i * h2) & mask;
@@ -65,5 +68,10 @@ public final class ConservativeCountMin extends CountMinSketch {
             }
         }
         top.offer(key, min + 1L);
+    }
+
+    @Override
+    public long sizeInBytes() {
+        return super.sizeInBytes() + (long) scratchCols.length * Integer.BYTES;
     }
 }

@@ -26,10 +26,9 @@ sourceSets {
     }
 }
 
-val jmhImplementation by configurations.getting {
-    extendsFrom(configurations.implementation.get())
-}
-val jmhAnnotationProcessor by configurations.getting
+val jmhImplementation = configurations.getByName("jmhImplementation")
+jmhImplementation.extendsFrom(configurations.implementation.get())
+val jmhAnnotationProcessor = configurations.getByName("jmhAnnotationProcessor")
 
 dependencies {
     jmhImplementation("org.openjdk.jmh:jmh-core:$jmhVersion")

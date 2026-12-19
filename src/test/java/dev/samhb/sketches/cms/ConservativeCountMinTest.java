@@ -80,4 +80,12 @@ class ConservativeCountMinTest {
         org.junit.jupiter.api.Assertions.assertThrows(
                 ArithmeticException.class, () -> overflowCms.add(key));
     }
+
+    @Test
+    void sizeInBytesIncludesRetainedScratchColsAndHashOut() {
+        CmsDimensions dim = new CmsDimensions(16, 4);
+        ConservativeCountMin cms = new ConservativeCountMin(dim, new Murmur3_128(1L), 0);
+        long expected = (long) dim.depth() * dim.width() * Long.BYTES + 2L * Long.BYTES + (long) dim.depth() * Integer.BYTES;
+        assertEquals(expected, cms.sizeInBytes());
+    }
 }

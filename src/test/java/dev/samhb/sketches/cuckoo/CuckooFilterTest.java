@@ -202,6 +202,14 @@ class CuckooFilterTest {
         assertEquals(loadA, loadB, 0.0);
     }
 
+    @Test
+    void sizeInBytesIncludesRetainedWorkspaceArrays() {
+        CuckooFilter filter = new CuckooFilter(16, new CuckooParams(12, 4), new Murmur3_128(1L), 0L);
+        FingerprintTable table = new FingerprintTable(filter.bucketCount(), 4, 12);
+        long workspaceBytes = 2L * Long.BYTES + 3L * CuckooFilter.MAX_KICKS * Integer.BYTES;
+        assertEquals(table.sizeInBytes() + workspaceBytes, filter.sizeInBytes());
+    }
+
     private static double fillUntilFailure(long evictionSeed) {
         CuckooFilter filter =
                 new CuckooFilter(512, new CuckooParams(8, 4), new Murmur3_128(11L), evictionSeed);
