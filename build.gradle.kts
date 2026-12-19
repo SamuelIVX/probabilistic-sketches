@@ -17,6 +17,7 @@ repositories {
 }
 
 val jmhVersion = "1.37"
+val jolVersion = "0.17"
 
 sourceSets {
     create("jmh") {
@@ -32,12 +33,14 @@ val jmhAnnotationProcessor by configurations.getting
 
 dependencies {
     jmhImplementation("org.openjdk.jmh:jmh-core:$jmhVersion")
+    jmhImplementation("org.openjdk.jol:jol-core:$jolVersion")
     jmhAnnotationProcessor("org.openjdk.jmh:jmh-generator-annprocess:$jmhVersion")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation(sourceSets["jmh"].output)
     testImplementation("org.openjdk.jmh:jmh-core:$jmhVersion")
+    testImplementation("org.openjdk.jol:jol-core:$jolVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -68,4 +71,12 @@ tasks.register<JavaExec>("jmh") {
     description = "Runs the JMH benchmark suite"
     classpath = sourceSets["jmh"].runtimeClasspath
     mainClass = "org.openjdk.jmh.Main"
+}
+
+tasks.register<JavaExec>("memoryProbe") {
+    group = "benchmark"
+    description = "Measures sketch and exact-baseline retained sizes and writes results/memory.csv"
+    classpath = sourceSets["jmh"].runtimeClasspath
+    mainClass = "dev.samhb.sketches.bench.MemoryProbe"
+    args = listOf(layout.projectDirectory.file("results/memory.csv").asFile.absolutePath)
 }

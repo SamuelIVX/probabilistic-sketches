@@ -23,23 +23,56 @@ public class CuckooBenchmark {
     public double loadFactor;
 
     private CuckooFilter lookupFilter;
-    private CuckooFilter insertFilter;
     private byte[][] probes;
-    private long nextInsert;
     private int cursor;
+
+    /** Separate per-invocation state so insertion stays at the selected load factor. */
+    @State(Scope.Thread)
+    public static class InsertState {
+        @Param({"0.5", "0.9"})
+        public double loadFactor;
+
+        CuckooFilter filter;
+        byte[][] insertKeys;
+        int insertCursor;
+        byte[] lastInsertedKey;
+        boolean lastInserted;
+
+        @Setup(Level.Iteration)
+        public void setup() {
+            CuckooParams params = new CuckooParams(12, 4);
+            filter = new CuckooFilter(CAPACITY, params, new Murmur3_128(11L), 2L);
+            long target = (long) (CAPACITY * loadFactor);
+            for (long i = 0; i < target; i++) {
+                filter.add(LongCodec.toBytes(i));
+            }
+            insertKeys = new byte[PROBE_COUNT][];
+            for (int i = 0; i < PROBE_COUNT; i++) {
+                insertKeys[i] = LongCodec.toBytes(target + i);
+            }
+            insertCursor = 0;
+            lastInsertedKey = null;
+            lastInserted = false;
+        }
+
+        @TearDown(Level.Invocation)
+        public void tearDownInvocation() {
+            if (lastInserted) {
+                filter.delete(lastInsertedKey);
+                lastInsertedKey = null;
+                lastInserted = false;
+            }
+        }
+    }
 
     @Setup(Level.Iteration)
     public void setup() {
         CuckooParams params = new CuckooParams(12, 4);
         lookupFilter = new CuckooFilter(CAPACITY, params, new Murmur3_128(11L), 1L);
-        insertFilter = new CuckooFilter(CAPACITY, params, new Murmur3_128(11L), 2L);
         long target = (long) (CAPACITY * loadFactor);
         for (long i = 0; i < target; i++) {
-            byte[] k = LongCodec.toBytes(i);
-            lookupFilter.add(k);
-            insertFilter.add(k);
+            lookupFilter.add(LongCodec.toBytes(i));
         }
-        nextInsert = target;
         probes = new byte[PROBE_COUNT][];
         for (int i = 0; i < PROBE_COUNT; i++) {
             probes[i] = LongCodec.toBytes((i & 1) == 0 ? i % Math.max(1L, target) : 10_000_000L + i);
@@ -53,12 +86,11 @@ public class CuckooBenchmark {
     }
 
     @Benchmark
-    public void add(Blackhole bh) {
-        try {
-            insertFilter.add(LongCodec.toBytes(nextInsert++));
-        } catch (CuckooFilter.InsertionFailure ignored) {
-            setup();
-        }
-        bh.consume(insertFilter);
+    public void add(InsertState state, Blackhole bh) {
+        byte[] key = state.insertKeys[(state.insertCursor++) & (PROBE_COUNT - 1)];
+        state.lastInsertedKey = key;
+        state.filter.add(key);
+        state.lastInserted = true;
+        bh.consume(state.filter);
     }
 }
