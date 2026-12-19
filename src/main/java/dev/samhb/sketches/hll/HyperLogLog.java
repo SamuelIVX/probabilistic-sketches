@@ -23,8 +23,8 @@ public class HyperLogLog implements CardinalitySketch {
     protected final int m;
     protected final Hasher hasher;
     private final Backend backend;
-    private final byte[] byteRegisters;
-    private final long[] packedRegisters;
+    private byte[] byteRegisters;
+    private long[] packedRegisters;
 
     /**
      * Creates a HyperLogLog sketch using the default {@code BYTE} backend.
@@ -37,6 +37,10 @@ public class HyperLogLog implements CardinalitySketch {
     }
 
     protected HyperLogLog(int p, Backend backend, Hasher hasher) {
+        this(p, backend, hasher, true);
+    }
+
+    protected HyperLogLog(int p, Backend backend, Hasher hasher, boolean allocateDense) {
         if (p < MIN_P || p > MAX_P) {
             throw new IllegalArgumentException("p must be in [4, 18]: " + p);
         }
@@ -44,14 +48,26 @@ public class HyperLogLog implements CardinalitySketch {
         this.hasher = Objects.requireNonNull(hasher, "hasher must not be null");
         this.p = p;
         this.m = 1 << p;
-        if (backend == Backend.BYTE) {
-            this.byteRegisters = new byte[m];
-            this.packedRegisters = null;
-        } else {
-            this.byteRegisters = null;
-            int numLongs = (int) (((long) m * 6L + 63L) / 64L);
-            this.packedRegisters = new long[numLongs];
+        if (allocateDense) {
+            allocateDenseRegisters();
         }
+    }
+
+    protected final void allocateDenseRegisters() {
+        if (backend == Backend.BYTE) {
+            if (byteRegisters == null) {
+                byteRegisters = new byte[m];
+            }
+        } else if (packedRegisters == null) {
+            int numLongs = (int) (((long) m * 6L + 63L) / 64L);
+            packedRegisters = new long[numLongs];
+        }
+    }
+
+    protected final long denseRegisterBytes() {
+        return (backend == Backend.BYTE)
+                ? (long) m
+                : ((long) m * 6L + 63L) / 64L * Long.BYTES;
     }
 
     /**
