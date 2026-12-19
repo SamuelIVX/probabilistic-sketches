@@ -146,7 +146,7 @@ public class CountMinSketch implements FrequencySketch {
     @Override
     public long sizeInBytes() {
         long bytesPerCell = (backend == Backend.LONG) ? Long.BYTES : Integer.BYTES;
-        return (long) d * (long) w * bytesPerCell;
+        return (long) d * (long) w * bytesPerCell + (long) hashOut.length * Long.BYTES;
     }
 
     protected final long getCell(int row, int col) {

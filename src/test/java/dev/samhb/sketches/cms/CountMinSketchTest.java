@@ -120,7 +120,7 @@ class CountMinSketchTest {
         CmsDimensions dim = CmsDimensions.of(0.01, 0.01);
         CountMinSketch cms = new CountMinSketch(dim, new XxHash64(3L), 3);
         long initialBytes = cms.sizeInBytes();
-        assertEquals((long) dim.depth() * dim.width() * Long.BYTES, initialBytes);
+        assertEquals((long) dim.depth() * dim.width() * Long.BYTES + 2L * Long.BYTES, initialBytes);
 
         for (int i = 0; i < 50; i++) cms.add(10L);
         for (int i = 0; i < 30; i++) cms.add(20L);
@@ -141,7 +141,8 @@ class CountMinSketchTest {
         Hasher h = new Murmur3_128(9L);
         CountMinSketch longCms = CountMinSketch.of(dim, h, 5, "LONG");
         CountMinSketch intCms = CountMinSketch.of(dim, h, 5, "INT");
-        assertEquals(longCms.sizeInBytes() / 2L, intCms.sizeInBytes());
+        long hashScratchBytes = 2L * Long.BYTES;
+        assertEquals((longCms.sizeInBytes() - hashScratchBytes) / 2L, intCms.sizeInBytes() - hashScratchBytes);
 
         Iterator<byte[]> it = new UniformStream(11L, 200L).keys(5_000);
         while (it.hasNext()) {

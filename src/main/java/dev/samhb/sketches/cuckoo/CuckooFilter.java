@@ -168,7 +168,11 @@ public final class CuckooFilter implements MembershipFilter {
 
     @Override
     public long sizeInBytes() {
-        return table.sizeInBytes();
+        long workspaceBytes =
+                (long) hashOut.length * Long.BYTES
+                        + ((long) kickBuckets.length + kickSlots.length + kickOldFps.length)
+                                * Integer.BYTES;
+        return table.sizeInBytes() + workspaceBytes;
     }
 
     int alternateBucket(int bucket, int fp) {

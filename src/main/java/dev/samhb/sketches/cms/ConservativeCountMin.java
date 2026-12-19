@@ -69,4 +69,9 @@ public final class ConservativeCountMin extends CountMinSketch {
         }
         top.offer(key, min + 1L);
     }
+
+    @Override
+    public long sizeInBytes() {
+        return super.sizeInBytes() + (long) scratchCols.length * Integer.BYTES;
+    }
 }
