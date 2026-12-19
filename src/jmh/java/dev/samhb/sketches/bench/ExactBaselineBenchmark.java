@@ -4,6 +4,7 @@ import dev.samhb.sketches.oracle.CardinalityOracle;
 import dev.samhb.sketches.oracle.FrequencyOracle;
 import dev.samhb.sketches.oracle.QuantileOracle;
 import dev.samhb.sketches.streams.UniformStream;
+import dev.samhb.sketches.streams.ZipfianStream;
 import java.util.Iterator;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +25,7 @@ public class ExactBaselineBenchmark {
     private FrequencyOracle frequencyOracle;
     private QuantileOracle quantileOracle;
     private byte[][] keys;
+    private byte[][] frequencyKeys;
     private double[] values;
     private int cursor;
 
@@ -33,11 +35,14 @@ public class ExactBaselineBenchmark {
         frequencyOracle = new FrequencyOracle();
         quantileOracle = new QuantileOracle();
         keys = new byte[KEY_COUNT][];
+        frequencyKeys = new byte[KEY_COUNT][];
         values = new double[KEY_COUNT];
         Iterator<byte[]> it = new UniformStream(42L, 1L << 24).keys(KEY_COUNT);
+        Iterator<byte[]> freqIt = new ZipfianStream(99L, 10_000L, 1.0).keys(KEY_COUNT);
         Random rng = new Random(123L);
         for (int i = 0; i < KEY_COUNT; i++) {
             keys[i] = it.next();
+            frequencyKeys[i] = freqIt.next();
             values[i] = rng.nextGaussian();
         }
         cursor = 0;
@@ -51,7 +56,7 @@ public class ExactBaselineBenchmark {
 
     @Benchmark
     public void frequencyAdd(Blackhole bh) {
-        frequencyOracle.add(keys[(cursor++) & (KEY_COUNT - 1)]);
+        frequencyOracle.add(frequencyKeys[(cursor++) & (KEY_COUNT - 1)]);
         bh.consume(frequencyOracle);
     }
 
