@@ -68,11 +68,11 @@ public final class HllSweep implements Sweep {
                     double est = hll.estimateCardinality();
                     double sketchNs = Math.max(0.0, System.nanoTime() - t0);
 
-                    // Compute exact oracle cardinality and timing on small/moderate cardinalities;
-                    // for distinct sequential keys 0..n-1, exact cardinality is n.
+                    // Compute exact oracle cardinality, footprint, and timing on moderate cardinalities;
+                    // mark unavailable timing as NaN (never misleading 0.0) when skipped for huge n.
                     long exactCount = n;
-                    long exactBytes = n * 48L;
-                    double exactNs = 0.0;
+                    long exactBytes = -1L;
+                    double exactNs = Double.NaN;
                     if (n <= 100_000L) {
                         CardinalityOracle oracle = new CardinalityOracle();
                         long e0 = System.nanoTime();
@@ -80,6 +80,7 @@ public final class HllSweep implements Sweep {
                             oracle.add(dev.samhb.sketches.core.LongCodec.toBytes(i));
                         }
                         exactCount = oracle.distinctCount();
+                        exactBytes = oracle.sizeInBytes();
                         exactNs = Math.max(0.0, System.nanoTime() - e0);
                     }
 

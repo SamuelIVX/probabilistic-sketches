@@ -89,6 +89,29 @@ class SweepTest {
     }
 
     @Test
+    void csvWriterQuotesCarriageReturns() throws IOException {
+        Path out = tempDir.resolve("cr.csv");
+        try (CsvWriter writer = new CsvWriter(out)) {
+            writer.header("a", "b");
+            writer.row("x\ry", "z");
+        }
+        String raw = Files.readString(out);
+        assertTrue(raw.contains("\"x\ry\",z"), "expected quoted carriage return field, got: " + raw);
+    }
+
+    @Test
+    void cuckooSweepEmitsAllCrossedLoadTargetsOnSmallTable() throws IOException {
+        CuckooSweep small = new CuckooSweep(13L, new int[] {8}, 4L, 100L, 1);
+        Path out = tempDir.resolve("cuckoo_small.csv");
+        runSweepToFile(small, out);
+        List<String> lines = Files.readAllLines(out);
+        assertTrue(lines.stream().anyMatch(l -> l.contains("alpha=0.5")));
+        assertTrue(lines.stream().anyMatch(l -> l.contains("alpha=0.85")));
+        assertTrue(lines.stream().anyMatch(l -> l.contains("alpha=0.9")));
+        assertTrue(lines.stream().anyMatch(l -> l.contains("alpha=0.95")));
+    }
+
+    @Test
     void invalidArgsFailClosed() {
         assertThrows(IllegalArgumentException.class, () -> new HllSweep(1L, new int[] {4}, new long[] {10}, 0));
         assertThrows(

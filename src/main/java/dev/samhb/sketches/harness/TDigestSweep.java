@@ -83,15 +83,18 @@ public final class TDigestSweep implements Sweep {
                         oracle.add(v);
                     }
                     double exactNs = Math.max(0.0, System.nanoTime() - e0);
-                    long exactBytes = sampleCount * Double.BYTES;
+                    long exactBytes = oracle.sizeInBytes();
 
-                    int bins = Math.max(1, digest.centroidCount());
+                    long digestBytes = digest.sizeInBytes();
+                    int bins = (int) Math.max(1L, digestBytes / Integer.BYTES);
                     int[] hist = new int[bins];
                     double width = (max > min) ? (max - min) / bins : 1.0;
+                    long h0 = System.nanoTime();
                     for (double v : samples) {
                         int b = (max > min) ? Math.min(bins - 1, (int) ((v - min) / width)) : 0;
                         hist[b]++;
                     }
+                    double histNs = Math.max(0.0, System.nanoTime() - h0);
 
                     for (double q : QUANTILES) {
                         double est = digest.quantile(q);
@@ -106,7 +109,7 @@ public final class TDigestSweep implements Sweep {
                                         Double.NaN,
                                         rankErr,
                                         Double.NaN,
-                                        digest.sizeInBytes(),
+                                        digestBytes,
                                         exactBytes,
                                         sampleCount,
                                         sketchNs,
@@ -126,7 +129,7 @@ public final class TDigestSweep implements Sweep {
                                         (long) bins * Integer.BYTES,
                                         exactBytes,
                                         sampleCount,
-                                        sketchNs,
+                                        histNs,
                                         exactNs));
                     }
                 }

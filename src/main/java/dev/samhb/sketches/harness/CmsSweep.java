@@ -78,7 +78,7 @@ public final class CmsSweep implements Sweep {
                 oracle.add(k);
             }
             double exactNs = Math.max(0.0, System.nanoTime() - e0);
-            long exactBytes = universe * 64L;
+            long exactBytes = oracle.sizeInBytes();
 
             for (double eps : epsValues) {
                 for (double delta : deltaValues) {

@@ -1,4 +1,4 @@
-"""Plot Cuckoo filter false-positive rate vs load-aware 2b*alpha/2^f and failure load factor."""
+"""Plot Cuckoo filter false-positive rate per (f, alpha) vs load-aware 2b*alpha/2^f and failure load."""
 
 from __future__ import annotations
 
@@ -17,33 +17,43 @@ def main() -> None:
 
     import matplotlib.pyplot as plt  # noqa: PLC0415
 
-    by_f: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    by_alpha_f: dict[str, dict[int, list[tuple[float, float]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     fail_loads: dict[int, list[float]] = defaultdict(list)
     for row in rows:
         cfg = parse_config(row["config"])
         f = int(cfg["f"])
-        by_f[f].append((float(row["measured_error"]), float(row["predicted_error"])))
+        alpha = cfg.get("alpha", "unknown")
+        by_alpha_f[alpha][f].append((float(row["measured_error"]), float(row["predicted_error"])))
         fl = float(row["failure_load"])
         if not math.isnan(fl):
             fail_loads[f].append(fl)
 
-    fs = sorted(by_f.keys())
-    means: list[float] = []
-    stds: list[float] = []
-    preds: list[float] = []
-    for f in fs:
-        m, s = mean_and_std([v[0] for v in by_f[f]])
-        p, _ = mean_and_std([v[1] for v in by_f[f]])
-        means.append(m)
-        stds.append(s)
-        preds.append(p)
+    alphas = sorted(a for a in by_alpha_f if a != "failure")
+    if "failure" in by_alpha_f:
+        alphas.append("failure")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
-    overlay(ax1, fs, means, stds, preds, "Measured FP rate", "Predicted 2bα/2^f")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+    for alpha in alphas:
+        by_f = by_alpha_f[alpha]
+        fs = sorted(by_f.keys())
+        means = [mean_and_std([v[0] for v in by_f[f]])[0] for f in fs]
+        stds = [mean_and_std([v[0] for v in by_f[f]])[1] for f in fs]
+        preds = [mean_and_std([v[1] for v in by_f[f]])[0] for f in fs]
+        overlay(
+            ax1,
+            fs,
+            means,
+            stds,
+            preds,
+            f"Measured FP (α={alpha})",
+            f"Predicted 2bα/2^f (α={alpha})",
+        )
     ax1.set_yscale("log")
     ax1.set_xlabel("Fingerprint bits f")
     ax1.set_ylabel("False-positive rate")
-    ax1.set_title("Cuckoo Filter: FP Rate vs Load-Aware Prediction")
+    ax1.set_title("Cuckoo Filter: FP Rate per Load Factor α")
 
     fail_fs = sorted(fail_loads.keys())
     if fail_fs:
@@ -56,6 +66,7 @@ def main() -> None:
     ax2.set_ylabel("Failure load factor α")
     ax2.set_title("Achievable Load Factor Before Failure")
 
+    fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
 

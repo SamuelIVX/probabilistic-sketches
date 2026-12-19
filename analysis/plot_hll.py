@@ -23,28 +23,56 @@ def main() -> None:
         key = (int(cfg["p"]), int(cfg["n"]), cfg.get("regime", "hll"))
         groups[key].append((float(row["measured_error"]), float(row["predicted_error"])))
 
-    ps = sorted({k[0] for k in groups if k[2] == "hll"}) or sorted({k[0] for k in groups})
-    emp_sigmas: list[float] = []
-    band_half: list[float] = []
-    preds: list[float] = []
-    for p in ps:
-        errs = [e for (gp, _, gr), vals in groups.items() if gp == p and gr == "hll" for e, _ in vals]
-        if not errs:
-            errs = [e for (gp, _, _), vals in groups.items() if gp == p for e, _ in vals]
-        _, sigma = mean_and_std(errs)
-        # Approximate 99% chi-square half-width for sample std dev: 2.576 * sigma / sqrt(2*(n-1))
-        hw = 2.576 * sigma / math.sqrt(max(1.0, 2.0 * (len(errs) - 1)))
-        pred = 1.04 / math.sqrt(1 << p)
-        emp_sigmas.append(sigma)
-        band_half.append(hw)
-        preds.append(pred)
+    regimes = ["hll", "linear_counting", "transition"]
+    present_regimes = [r for r in regimes if any(k[2] == r for k in groups)] or sorted(
+        {k[2] for k in groups}
+    )
 
-    fig, ax = plt.subplots(figsize=(8, 5))
-    overlay(ax, ps, emp_sigmas, band_half, preds, "Empirical σ(rel error)", "Predicted 1.04/√m")
-    ax.set_xlabel("Precision p (m = 2^p)")
-    ax.set_ylabel("Standard deviation of relative error")
-    ax.set_title("HyperLogLog: Empirical σ vs Theoretical 1.04/√m (99% band)")
-    ax.set_yscale("log")
+    fig, axes = plt.subplots(
+        1, len(present_regimes), figsize=(6 * len(present_regimes), 5), squeeze=False
+    )
+    for ax, regime in zip(axes[0], present_regimes):
+        cells = sorted(k for k in groups if k[2] == regime)
+        xs = list(range(len(cells)))
+        labels = [f"p={p},n={n}" for p, n, _ in cells]
+        emp_sigmas: list[float] = []
+        band_half: list[float] = []
+        preds: list[float] = []
+        for cell in cells:
+            vals = groups[cell]
+            errs = [e for e, _ in vals]
+            _, sigma = mean_and_std(errs)
+            hw = 2.576 * sigma / math.sqrt(max(1.0, 2.0 * (len(errs) - 1)))
+            pred = vals[0][1]
+            emp_sigmas.append(sigma)
+            band_half.append(hw)
+            preds.append(pred)
+
+        pred_label = (
+            "Predicted 1.04/√m"
+            if regime == "hll"
+            else ("Predicted LC SE" if regime == "linear_counting" else "Mixed-regime reference")
+        )
+        overlay(
+            ax,
+            xs,
+            emp_sigmas,
+            band_half,
+            preds,
+            "Empirical σ(rel error)",
+            pred_label,
+            band_label="99% CI band",
+        )
+        ax.set_xticks(xs)
+        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=7)
+        ax.set_ylabel("Standard deviation of relative error")
+        title = f"HLL regime: {regime}"
+        if regime == "transition":
+            title += " (mixed HLL/LC)"
+        ax.set_title(title)
+        ax.set_yscale("log")
+
+    fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
 

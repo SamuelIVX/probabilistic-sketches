@@ -36,7 +36,15 @@ def load_rows(csv_path: Path) -> list[dict[str, str]]:
                 file=sys.stderr,
             )
             sys.exit(2)
-        rows = list(reader)
+        rows = []
+        for idx, row in enumerate(reader, start=2):
+            if None in row or any(v is None for v in row.values()):
+                print(
+                    f"error: malformed CSV row {idx} in {csv_path}: expected {len(REQUIRED_COLUMNS)} columns",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            rows.append(row)
     if not rows:
         print(f"error: CSV file is empty: {csv_path}", file=sys.stderr)
         sys.exit(2)
@@ -63,11 +71,20 @@ def mean_and_std(values: list[float]) -> tuple[float, float]:
     return mean, math.sqrt(var)
 
 
-def overlay(ax, xs, measured_means, measured_stds, predicted, label_measured: str, label_predicted: str):
-    """Plot empirical mean with a shaded +-1 sigma variance band overlaid on the prediction curve."""
+def overlay(
+    ax,
+    xs,
+    measured_means,
+    measured_stds,
+    predicted,
+    label_measured: str,
+    label_predicted: str,
+    band_label: str = "±1σ band",
+):
+    """Plot empirical mean with a shaded variance band overlaid on the prediction curve."""
     lower = [m - s for m, s in zip(measured_means, measured_stds)]
     upper = [m + s for m, s in zip(measured_means, measured_stds)]
     ax.plot(xs, measured_means, marker="o", label=label_measured)
-    ax.fill_between(xs, lower, upper, alpha=0.2, label=f"{label_measured} (±1σ band)")
+    ax.fill_between(xs, lower, upper, alpha=0.2, label=f"{label_measured} ({band_label})")
     ax.plot(xs, predicted, linestyle="--", linewidth=2, label=label_predicted)
     ax.legend()

@@ -55,7 +55,10 @@ public final class CsvWriter implements AutoCloseable {
                     sb.append(',');
                 }
                 String s = String.valueOf(values[i]);
-                if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0) {
+                if (s.indexOf(',') >= 0
+                        || s.indexOf('"') >= 0
+                        || s.indexOf('\n') >= 0
+                        || s.indexOf('\r') >= 0) {
                     sb.append('"').append(s.replace("\"", "\"\"")).append('"');
                 } else {
                     sb.append(s);
@@ -85,11 +88,24 @@ public final class CsvWriter implements AutoCloseable {
 
     @Override
     public void close() {
+        IOException primary = null;
         try {
             writer.flush();
-            writer.close();
         } catch (IOException e) {
-            throw new UncheckedIOException("failed to close CSV writer", e);
+            primary = e;
+        } finally {
+            try {
+                writer.close();
+            } catch (IOException e) {
+                if (primary != null) {
+                    primary.addSuppressed(e);
+                } else {
+                    primary = e;
+                }
+            }
+        }
+        if (primary != null) {
+            throw new UncheckedIOException("failed to close CSV writer", primary);
         }
     }
 }

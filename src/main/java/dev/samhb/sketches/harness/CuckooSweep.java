@@ -63,31 +63,32 @@ public final class CuckooSweep implements Sweep {
                 CuckooFilter filter =
                         new CuckooFilter(tableCapacity, params, new Murmur3_128(seed), evictionSeed);
                 long slots = (long) filter.bucketCount() * BUCKET_SIZE;
-                long exactBytes = slots * 48L;
 
                 long inserted = 0L;
                 int nextTargetIdx = 0;
                 double failureLoad = Double.NaN;
-                long t0 = System.nanoTime();
+                double sketchNs = 0.0;
+                double exactNs = 0.0;
                 long maxAttempt = slots + 1_000L;
 
                 CardinalityOracle oracle = new CardinalityOracle();
-                long exactStart = System.nanoTime();
-                double exactNs = 0.0;
 
                 for (long i = 0; i < maxAttempt; i++) {
                     byte[] k = LongCodec.toBytes(i);
+                    long s0 = System.nanoTime();
                     try {
                         filter.add(k);
+                        sketchNs += Math.max(0.0, System.nanoTime() - s0);
                         inserted++;
                         if (inserted <= 16_384L) {
+                            long e0 = System.nanoTime();
                             oracle.add(k);
-                            exactNs = Math.max(0.0, System.nanoTime() - exactStart);
+                            exactNs += Math.max(0.0, System.nanoTime() - e0);
                         }
                     } catch (CuckooFilter.InsertionFailure e) {
+                        sketchNs += Math.max(0.0, System.nanoTime() - s0);
                         failureLoad = e.loadFactor();
-                        double sketchNs = Math.max(0.0, System.nanoTime() - t0);
-                        double fpRate = measureFpRate(filter, queryCount);
+                        double fpRate = measureFpRate(filter, queryCount, maxAttempt);
                         double predicted = params.predictedFpRate(failureLoad);
                         String config = "f=" + f + ";b=" + BUCKET_SIZE + ";alpha=failure";
                         out.writeResult(
@@ -100,7 +101,7 @@ public final class CuckooSweep implements Sweep {
                                         fpRate,
                                         failureLoad,
                                         filter.sizeInBytes(),
-                                        exactBytes,
+                                        oracle.sizeInBytes(),
                                         inserted,
                                         sketchNs,
                                         exactNs));
@@ -108,9 +109,8 @@ public final class CuckooSweep implements Sweep {
                     }
 
                     double alpha = filter.loadFactor();
-                    if (nextTargetIdx < LOAD_TARGETS.length && alpha >= LOAD_TARGETS[nextTargetIdx]) {
-                        double sketchNs = Math.max(0.0, System.nanoTime() - t0);
-                        double fpRate = measureFpRate(filter, queryCount);
+                    while (nextTargetIdx < LOAD_TARGETS.length && alpha >= LOAD_TARGETS[nextTargetIdx]) {
+                        double fpRate = measureFpRate(filter, queryCount, maxAttempt);
                         double predicted = params.predictedFpRate(alpha);
                         String config = "f=" + f + ";b=" + BUCKET_SIZE + ";alpha=" + LOAD_TARGETS[nextTargetIdx];
                         out.writeResult(
@@ -123,7 +123,7 @@ public final class CuckooSweep implements Sweep {
                                         fpRate,
                                         Double.NaN,
                                         filter.sizeInBytes(),
-                                        exactBytes,
+                                        oracle.sizeInBytes(),
                                         inserted,
                                         sketchNs,
                                         exactNs));
@@ -135,10 +135,10 @@ public final class CuckooSweep implements Sweep {
         }
     }
 
-    private static double measureFpRate(CuckooFilter filter, long queryCount) {
+    private static double measureFpRate(CuckooFilter filter, long queryCount, long probeBase) {
         long fps = 0L;
         for (long q = 0; q < queryCount; q++) {
-            if (filter.mightContain(LongCodec.toBytes(100_000_000L + q))) {
+            if (filter.mightContain(LongCodec.toBytes(probeBase + q))) {
                 fps++;
             }
         }
