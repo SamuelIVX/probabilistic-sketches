@@ -153,6 +153,17 @@ class HasherTest {
         assertThrows(IllegalArgumentException.class, () -> HashQuality.chiSquare(m, 100, 0));
     }
 
+    @Test
+    void longCodecWriteBytesMatchesToBytesAndValidatesBuffer() {
+        byte[] buf = new byte[Long.BYTES];
+        for (long v : new long[] {0L, 1L, -1L, Long.MIN_VALUE, Long.MAX_VALUE, 0x0102030405060708L}) {
+            LongCodec.writeBytes(v, buf);
+            assertArrayEquals(LongCodec.toBytes(v), buf);
+        }
+        assertThrows(IllegalArgumentException.class, () -> LongCodec.writeBytes(1L, null));
+        assertThrows(IllegalArgumentException.class, () -> LongCodec.writeBytes(1L, new byte[7]));
+    }
+
     private record StubSketch(Hasher hasher, long[] sink, int slot) implements Sketch {
         @Override
         public void add(byte[] key) {

@@ -9,6 +9,7 @@ import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OperationsPerInvocation;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
 import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
@@ -32,22 +33,29 @@ public class TDigestBenchmark {
 
     private MergingDigest digest;
     private double[] values;
-    private int cursor;
 
-    @Setup(Level.Iteration)
-    public void setup() {
-        digest = new MergingDigest(compression);
+    @Setup(Level.Trial)
+    public void initValues() {
         values = new double[SAMPLE_COUNT];
         Random rng = new Random(123L);
         for (int i = 0; i < SAMPLE_COUNT; i++) {
             values[i] = rng.nextGaussian();
         }
-        cursor = 0;
+    }
+
+    @Setup(Level.Invocation)
+    public void resetDigest() {
+        digest = new MergingDigest(compression);
     }
 
     @Benchmark
+    @OperationsPerInvocation(SAMPLE_COUNT)
     public void add(Blackhole bh) {
-        digest.add(values[(cursor++) & (SAMPLE_COUNT - 1)]);
-        bh.consume(digest);
+        MergingDigest d = digest;
+        double[] vals = values;
+        for (int i = 0; i < SAMPLE_COUNT; i++) {
+            d.add(vals[i]);
+        }
+        bh.consume(d);
     }
 }

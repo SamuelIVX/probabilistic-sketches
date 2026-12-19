@@ -54,36 +54,36 @@ public final class TDigestSweep implements Sweep {
     @Override
     public void run(CsvWriter out) {
         Objects.requireNonNull(out, "out must not be null");
-        long cellIdx = 0L;
-        for (String dist : dists) {
-            for (int delta : compressions) {
-                for (int t = 0; t < trials; t++) {
-                    long seed = HllSweep.mixSeed(baseSeed, cellIdx, t);
-                    Random rng = new Random(seed);
-                    double[] samples = new double[(int) sampleCount];
-                    double min = Double.POSITIVE_INFINITY;
-                    double max = Double.NEGATIVE_INFINITY;
-                    for (int i = 0; i < sampleCount; i++) {
-                        double v = sampleValue(rng, dist);
-                        samples[i] = v;
-                        if (v < min) min = v;
-                        if (v > max) max = v;
-                    }
+        for (int distIdx = 0; distIdx < dists.length; distIdx++) {
+            String dist = dists[distIdx];
+            for (int t = 0; t < trials; t++) {
+                long seed = HllSweep.mixSeed(baseSeed, distIdx, t);
+                Random rng = new Random(seed);
+                double[] samples = new double[(int) sampleCount];
+                double min = Double.POSITIVE_INFINITY;
+                double max = Double.NEGATIVE_INFINITY;
+                for (int i = 0; i < sampleCount; i++) {
+                    double v = sampleValue(rng, dist);
+                    samples[i] = v;
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
 
+                QuantileOracle oracle = new QuantileOracle();
+                long e0 = System.nanoTime();
+                for (double v : samples) {
+                    oracle.add(v);
+                }
+                double exactNs = Math.max(0.0, System.nanoTime() - e0);
+                long exactBytes = oracle.sizeInBytes();
+
+                for (int delta : compressions) {
                     MergingDigest digest = new MergingDigest(delta);
                     long t0 = System.nanoTime();
                     for (double v : samples) {
                         digest.add(v);
                     }
                     double sketchNs = Math.max(0.0, System.nanoTime() - t0);
-
-                    QuantileOracle oracle = new QuantileOracle();
-                    long e0 = System.nanoTime();
-                    for (double v : samples) {
-                        oracle.add(v);
-                    }
-                    double exactNs = Math.max(0.0, System.nanoTime() - e0);
-                    long exactBytes = oracle.sizeInBytes();
 
                     long digestBytes = digest.sizeInBytes();
                     int bins = (int) Math.max(1L, digestBytes / Integer.BYTES);
@@ -133,7 +133,6 @@ public final class TDigestSweep implements Sweep {
                                         exactNs));
                     }
                 }
-                cellIdx++;
             }
         }
     }

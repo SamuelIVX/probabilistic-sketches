@@ -132,6 +132,34 @@ class SweepTest {
         }
     }
 
+    @Test
+    void harnessMainParsesNamedFlagsAndPositionalArgs() {
+        HarnessMain.Config def = HarnessMain.parseArgs(new String[0]);
+        assertEquals(Path.of("results"), def.outputDir());
+        assertEquals(42L, def.baseSeed());
+        assertEquals(4, def.sweeps().size());
+
+        HarnessMain.Config pos = HarnessMain.parseArgs(new String[] {"outDir", "99"});
+        assertEquals(Path.of("outDir"), pos.outputDir());
+        assertEquals(99L, pos.baseSeed());
+
+        HarnessMain.Config flags =
+                HarnessMain.parseArgs(
+                        new String[] {
+                            "--out", "tmp", "--seed", "7", "--trials", "10", "--max-n", "5000", "--sweeps", "hll,cms"
+                        });
+        assertEquals(Path.of("tmp"), flags.outputDir());
+        assertEquals(7L, flags.baseSeed());
+        assertEquals(10, flags.maxTrials());
+        assertEquals(5000L, flags.maxN());
+        assertEquals(java.util.Set.of("hll", "cms"), flags.sweeps());
+
+        assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--bad", "1"}));
+        assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--trials", "0"}));
+        assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--max-n", "-5"}));
+        assertThrows(IllegalArgumentException.class, () -> HarnessMain.parseArgs(new String[] {"--sweeps", "unknown"}));
+    }
+
     private static List<String> deterministicColumns(Path csv) throws IOException {
         // Exclude last 2 columns: wallclock_ns, exact_wallclock_ns
         return Files.readAllLines(csv).stream()
