@@ -27,4 +27,13 @@ public final class CardinalityOracle {
     public long distinctCount() {
         return seen.size();
     }
+
+    /**
+     * Returns the estimated retained memory footprint in bytes based on current entry count.
+     *
+     * @return estimated retained bytes (48 bytes per distinct entry)
+     */
+    public long sizeInBytes() {
+        return (long) seen.size() * 48L;
+    }
 }

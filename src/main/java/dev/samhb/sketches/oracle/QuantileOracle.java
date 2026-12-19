@@ -70,6 +70,15 @@ public final class QuantileOracle {
         return (double) idx / size;
     }
 
+    /**
+     * Returns the backing {@code double[]} storage footprint in bytes (including spare capacity).
+     *
+     * @return backing array size in bytes
+     */
+    public long sizeInBytes() {
+        return (long) values.length * Double.BYTES;
+    }
+
     private void ensureSorted() {
         if (!sorted) {
             Arrays.sort(values, 0, size);

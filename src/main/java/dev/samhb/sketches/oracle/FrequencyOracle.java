@@ -47,4 +47,13 @@ public final class FrequencyOracle {
     public long totalMass() {
         return totalMass;
     }
+
+    /**
+     * Returns the estimated retained memory footprint in bytes based on distinct entry count.
+     *
+     * @return estimated retained bytes (64 bytes per distinct entry)
+     */
+    public long sizeInBytes() {
+        return (long) counts.size() * 64L;
+    }
 }
