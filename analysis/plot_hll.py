@@ -17,10 +17,11 @@ def main() -> None:
 
     import matplotlib.pyplot as plt  # noqa: PLC0415
 
-    groups: dict[tuple[int, int, str], list[tuple[float, float]]] = defaultdict(list)
+    groups: dict[tuple[int, int, str, str], list[tuple[float, float]]] = defaultdict(list)
     for row in rows:
         cfg = parse_config(row["config"])
-        key = (int(cfg["p"]), int(cfg["n"]), cfg.get("regime", "hll"))
+        variant = cfg.get("variant", "hll")
+        key = (int(cfg["p"]), int(cfg["n"]), cfg.get("regime", "hll"), variant)
         groups[key].append((float(row["measured_error"]), float(row["predicted_error"])))
 
     regimes = ["hll", "linear_counting", "transition"]
@@ -34,7 +35,9 @@ def main() -> None:
     for ax, regime in zip(axes[0], present_regimes):
         cells = sorted(k for k in groups if k[2] == regime)
         xs = list(range(len(cells)))
-        labels = [f"p={p},n={n}" for p, n, _ in cells]
+        labels = [
+            f"{v} p={p},n={n}" if v != "hll" else f"p={p},n={n}" for p, n, _, v in cells
+        ]
         emp_sigmas: list[float] = []
         band_half: list[float] = []
         preds: list[float] = []

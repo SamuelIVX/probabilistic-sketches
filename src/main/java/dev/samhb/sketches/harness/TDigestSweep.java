@@ -7,8 +7,8 @@ import java.util.Random;
 
 /**
  * t-digest parameter sweep over compression {@code delta}, stream distribution, and quantile
- * {@code q}, emitting rank error {@code |exactCdf(estimated) - q|} alongside a companion
- * equal-memory fixed-width histogram series.
+ * {@code q}, emitting tie-aware rank-interval error against {@code [exactCdfLower(est), exactCdf(est)]}
+ * alongside a companion equal-memory fixed-width histogram series.
  */
 public final class TDigestSweep implements Sweep {
     public static final int[] COMPRESSION = {50, 100, 200, 500};
@@ -98,7 +98,7 @@ public final class TDigestSweep implements Sweep {
 
                     for (double q : QUANTILES) {
                         double est = digest.quantile(q);
-                        double rankErr = Math.abs(oracle.cdf(est) - q);
+                        double rankErr = rankIntervalError(oracle, est, q);
                         String config = "delta=" + delta + ";dist=" + dist + ";q=" + q;
                         out.writeResult(
                                 new TrialResult(
@@ -116,7 +116,7 @@ public final class TDigestSweep implements Sweep {
                                         exactNs));
 
                         double histEst = histogramQuantile(hist, min, width, (int) sampleCount, q);
-                        double histRankErr = Math.abs(oracle.cdf(histEst) - q);
+                        double histRankErr = rankIntervalError(oracle, histEst, q);
                         out.writeResult(
                                 new TrialResult(
                                         "histogram",
@@ -144,6 +144,18 @@ public final class TDigestSweep implements Sweep {
             case "pareto" -> Math.pow(Math.max(1e-9, rng.nextDouble()), -1.0 / 1.5);
             default -> throw new IllegalArgumentException("unknown distribution: " + dist);
         };
+    }
+
+    static double rankIntervalError(QuantileOracle oracle, double est, double q) {
+        double lo = oracle.cdfLower(est);
+        double hi = oracle.cdf(est);
+        if (q < lo) {
+            return lo - q;
+        }
+        if (q > hi) {
+            return q - hi;
+        }
+        return 0.0;
     }
 
     private static double histogramQuantile(

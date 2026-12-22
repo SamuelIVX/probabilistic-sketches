@@ -83,7 +83,7 @@ class OracleTest {
         }
         assertEquals(7.0, decimal.quantile(0.07));
 
-        // Tie-inclusive CDF check
+        // Tie-inclusive CDF and strict-less cdfLower interval check
         QuantileOracle ties = new QuantileOracle();
         ties.add(1.0);
         ties.add(2.0);
@@ -93,6 +93,12 @@ class OracleTest {
         assertEquals(0.25, ties.cdf(1.0));
         assertEquals(0.75, ties.cdf(2.0));
         assertEquals(1.0, ties.cdf(4.0));
+        assertEquals(0.0, ties.cdfLower(1.0));
+        assertEquals(0.25, ties.cdfLower(2.0));
+        assertEquals(0.75, ties.cdfLower(4.0));
+        assertEquals(1.0, ties.cdfLower(5.0));
+        assertEquals(0.0, empty.cdfLower(10.0));
+        assertThrows(IllegalArgumentException.class, () -> oracle.cdfLower(Double.NaN));
 
         assertThrows(IllegalArgumentException.class, () -> oracle.add(Double.NaN));
         assertThrows(IllegalArgumentException.class, () -> oracle.add(Double.POSITIVE_INFINITY));

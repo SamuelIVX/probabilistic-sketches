@@ -257,6 +257,9 @@ class MergingDigestTest {
 
         assertThrows(IllegalArgumentException.class, () -> new MergingDigest(0.0));
         assertThrows(IllegalArgumentException.class, () -> new MergingDigest(Double.NaN));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MergingDigest(MergingDigest.MAX_COMPRESSION + 1.0));
         assertThrows(NullPointerException.class, () -> new MergingDigest(100.0, null));
         assertThrows(IllegalArgumentException.class, () -> empty.add(Double.NaN));
         assertThrows(IllegalArgumentException.class, () -> empty.add(Double.POSITIVE_INFINITY));
@@ -264,6 +267,20 @@ class MergingDigestTest {
         assertThrows(IllegalArgumentException.class, () -> identical.quantile(1.1));
         assertThrows(IllegalArgumentException.class, () -> identical.cdf(Double.NaN));
         assertThrows(NullPointerException.class, () -> identical.merge(null));
+
+        // C10: self-merge doubles total weight and preserves quantiles (matching CMS semantics)
+        MergingDigest self = new MergingDigest(50.0);
+        for (int i = 1; i <= 100; i++) {
+            self.add(i);
+        }
+        double medianBefore = self.quantile(0.5);
+        self.merge(self);
+        double doubledWeight = 0.0;
+        for (Centroid c : self.centroids()) {
+            doubledWeight += c.weight();
+        }
+        assertEquals(200.0, doubledWeight, 1e-9);
+        assertEquals(medianBefore, self.quantile(0.5), 1e-9);
     }
 
     private static double exactCdf(double[] sorted, double x) {

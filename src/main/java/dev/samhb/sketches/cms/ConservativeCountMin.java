@@ -6,6 +6,10 @@ import java.util.Objects;
 /**
  * Conservative-update Count-Min Sketch: increments only the minimum-valued counters among the
  * {@code d} hashed cells for a key, reducing over-count without extra memory.
+ *
+ * <p>Note: conservative updates are nonlinear, so {@link #merge(CountMinSketch)} performs
+ * element-wise counter summation that preserves the no-undercount upper bound against exact
+ * counts, but need not equal a single-pass conservative sketch. Not thread-safe.
  */
 public final class ConservativeCountMin extends CountMinSketch {
     private final int[] scratchCols;
@@ -60,6 +64,9 @@ public final class ConservativeCountMin extends CountMinSketch {
 
         if (backend == Backend.INT && min == Integer.MAX_VALUE) {
             throw new ArithmeticException("INT counter overflow on conservative update");
+        }
+        if (backend == Backend.LONG && min == Long.MAX_VALUE) {
+            throw new ArithmeticException("LONG counter overflow on conservative update");
         }
 
         for (int i = 0; i < d; i++) {

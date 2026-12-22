@@ -143,6 +143,7 @@ public class HyperLogLog implements CardinalitySketch {
             throw new IllegalArgumentException(
                     "precision mismatch: this p=" + this.p + ", other p=" + other.p);
         }
+        Hasher.requireCompatible(this.hasher, other.hasher);
         if (this.backend == Backend.BYTE && other.backend == Backend.BYTE) {
             for (int j = 0; j < m; j++) {
                 int a = this.byteRegisters[j] & 0xFF;

@@ -58,6 +58,47 @@ public interface Hasher {
     }
 
     /**
+     * Immutable descriptor identifying a hasher's algorithm, version, seed, and key encoding so
+     * mergeable sketches can fail closed when merging incompatible hash mappings.
+     */
+    record HashIdentity(String algorithm, int version, long seed, String keyEncoding) {}
+
+    /**
+     * Returns this hasher's immutable compatibility identity, or {@code null} for custom hashers
+     * that do not declare one (which fail closed on cross-instance merges).
+     */
+    default HashIdentity identity() {
+        return null;
+    }
+
+    /**
+     * Returns {@code true} if {@code other} is the same instance or declares an equal {@link
+     * HashIdentity}.
+     */
+    default boolean isCompatibleWith(Hasher other) {
+        if (other == null) {
+            return false;
+        }
+        if (this == other) {
+            return true;
+        }
+        HashIdentity a = this.identity();
+        HashIdentity b = other.identity();
+        return a != null && a.equals(b);
+    }
+
+    /**
+     * Fails closed with {@link IllegalArgumentException} if two hashers are incompatible for
+     * merging.
+     */
+    static void requireCompatible(Hasher left, Hasher right) {
+        if (!left.isCompatibleWith(right)) {
+            throw new IllegalArgumentException(
+                    "incompatible hashers: " + left.identity() + " vs " + right.identity());
+        }
+    }
+
+    /**
      * Returns an independent {@link Hasher} instance configured with {@code seed}.
      *
      * @param seed new 64-bit seed

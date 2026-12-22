@@ -141,6 +141,7 @@ public final class CountingBloomFilter implements MembershipFilter {
                             + other.hashCount
                             + ")");
         }
+        Hasher.requireCompatible(this.hasher, other.hasher);
         for (int i = 0; i < slotCount; i++) {
             if ((this.counters[i] & 0xFF) + (other.counters[i] & 0xFF) > MAX_COUNT) {
                 throw new ArithmeticException("CountingBloomFilter overflow on merge at slot " + i);

@@ -134,6 +134,16 @@ public final class CuckooFilter implements MembershipFilter {
         return table.contains(i1, fp) || table.contains(i2, fp);
     }
 
+    /**
+     * Deletes one occurrence of a <strong>known-present</strong> key.
+     *
+     * <p><strong>Precondition:</strong> Deleting a key that was never inserted (or deleting more
+     * times than it was inserted) can remove a colliding key's fingerprint and introduce false
+     * negatives. Duplicate inserts consume separate slots (multiset semantics). Not thread-safe.
+     *
+     * @param key non-null key previously inserted and not yet deleted
+     * @return {@code true} if a matching fingerprint was removed
+     */
     @Override
     public boolean delete(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");

@@ -5,6 +5,18 @@ package dev.samhb.sketches.cms;
  * {@code (epsilon, delta)}, with {@code width} rounded up to the next power of two.
  */
 public record CmsDimensions(int width, int depth) {
+    /** Validates that {@code width} is a positive power of two and {@code depth} is positive. */
+    public CmsDimensions {
+        if (width <= 0 || (width & (width - 1)) != 0 || depth <= 0) {
+            throw new IllegalArgumentException(
+                    "width must be a positive power of two and depth > 0: ("
+                            + width
+                            + ", "
+                            + depth
+                            + ")");
+        }
+    }
+
     /**
      * Derives {@code width = nextPow2(ceil(e / epsilon))} and {@code depth = ceil(-ln(delta))}.
      *

@@ -79,6 +79,16 @@ class ConservativeCountMinTest {
         }
         org.junit.jupiter.api.Assertions.assertThrows(
                 ArithmeticException.class, () -> overflowCms.add(key));
+
+        // C03: LONG conservative overflow at Long.MAX_VALUE minimum fails closed
+        ConservativeCountMin longOverflow =
+                ConservativeCountMin.of(new CmsDimensions(16, 4), h, 0, "LONG");
+        for (int row = 0; row < 4; row++) {
+            int col = (int) (h128[0] + (long) row * (h128[1] | 1L)) & 15;
+            longOverflow.setLongCellForTest(row, col, Long.MAX_VALUE);
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(
+                ArithmeticException.class, () -> longOverflow.add(key));
     }
 
     @Test

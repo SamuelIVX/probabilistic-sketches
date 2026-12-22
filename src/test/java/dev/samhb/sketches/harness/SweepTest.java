@@ -34,6 +34,8 @@ class SweepTest {
             seeds.add(cols[2]);
         }
         assertEquals(lines.size() - 1, seeds.size(), "every (config, trial) cell needs a unique seed");
+        assertTrue(lines.stream().anyMatch(l -> l.contains(";variant=hll,")));
+        assertTrue(lines.stream().anyMatch(l -> l.contains(";variant=hllpp,")));
     }
 
     @Test
@@ -86,6 +88,16 @@ class SweepTest {
             }
         }
         assertTrue(sawDigest && sawHist);
+
+        // E05: tie-aware rank-interval error returns 0.0 inside [cdfLower, cdf]
+        dev.samhb.sketches.oracle.QuantileOracle ties = new dev.samhb.sketches.oracle.QuantileOracle();
+        ties.add(1.0);
+        ties.add(2.0);
+        ties.add(2.0);
+        ties.add(4.0);
+        assertEquals(0.0, TDigestSweep.rankIntervalError(ties, 2.0, 0.5), 1e-12);
+        assertEquals(0.15, TDigestSweep.rankIntervalError(ties, 2.0, 0.1), 1e-12);
+        assertEquals(0.15, TDigestSweep.rankIntervalError(ties, 2.0, 0.9), 1e-12);
     }
 
     @Test

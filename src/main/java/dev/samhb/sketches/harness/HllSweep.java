@@ -3,6 +3,7 @@ package dev.samhb.sketches.harness;
 import dev.samhb.sketches.core.LongCodec;
 import dev.samhb.sketches.hashing.Hasher;
 import dev.samhb.sketches.hashing.Murmur3_128;
+import dev.samhb.sketches.hll.HllPlusPlus;
 import dev.samhb.sketches.hll.HyperLogLog;
 import dev.samhb.sketches.oracle.CardinalityOracle;
 import java.util.HashMap;
@@ -62,40 +63,45 @@ public final class HllSweep implements Sweep {
             for (long n : cardinalities) {
                 String regime = regimeLabel(m, n);
                 double predicted = predictedStdError(m, n);
-                String config = "p=" + p + ";n=" + n + ";regime=" + regime;
                 ExactCardinality exact =
                         (n <= 100_000L)
                                 ? exactCache.computeIfAbsent(n, count -> measureExact(count, buf))
                                 : new ExactCardinality(n, -1L, Double.NaN);
-                for (int t = 0; t < trials; t++) {
-                    long seed = mixSeed(baseSeed, cellIdx, t);
-                    Hasher hasher = new Murmur3_128(seed);
-                    HyperLogLog hll = new HyperLogLog(p, hasher);
+                for (String variant : new String[] {"hll", "hllpp"}) {
+                    String config = "p=" + p + ";n=" + n + ";regime=" + regime + ";variant=" + variant;
+                    for (int t = 0; t < trials; t++) {
+                        long seed = mixSeed(baseSeed, cellIdx, t);
+                        Hasher hasher = new Murmur3_128(seed);
+                        HyperLogLog hll =
+                                "hllpp".equals(variant)
+                                        ? new HllPlusPlus(p, hasher)
+                                        : new HyperLogLog(p, hasher);
 
-                    long t0 = System.nanoTime();
-                    for (long i = 0; i < n; i++) {
-                        hll.add(i);
+                        long t0 = System.nanoTime();
+                        for (long i = 0; i < n; i++) {
+                            hll.add(i);
+                        }
+                        double est = hll.estimateCardinality();
+                        double sketchNs = Math.max(0.0, System.nanoTime() - t0);
+
+                        double relError = (est - exact.distinctCount()) / (double) exact.distinctCount();
+                        out.writeResult(
+                                new TrialResult(
+                                        name(),
+                                        config,
+                                        seed,
+                                        t,
+                                        predicted,
+                                        relError,
+                                        Double.NaN,
+                                        hll.sizeInBytes(),
+                                        exact.bytes(),
+                                        n,
+                                        sketchNs,
+                                        exact.nanos()));
                     }
-                    double est = hll.estimateCardinality();
-                    double sketchNs = Math.max(0.0, System.nanoTime() - t0);
-
-                    double relError = (est - exact.distinctCount()) / (double) exact.distinctCount();
-                    out.writeResult(
-                            new TrialResult(
-                                    name(),
-                                    config,
-                                    seed,
-                                    t,
-                                    predicted,
-                                    relError,
-                                    Double.NaN,
-                                    hll.sizeInBytes(),
-                                    exact.bytes(),
-                                    n,
-                                    sketchNs,
-                                    exact.nanos()));
+                    cellIdx++;
                 }
-                cellIdx++;
             }
         }
     }

@@ -6,8 +6,12 @@ import java.util.Objects;
 /**
  * Merging t-digest (Dunning &amp; Ertl): buffers incoming samples and merges them left-to-right with
  * existing centroids in sorted order under a {@link ScaleFunction} bound.
+ *
+ * <p>Not thread-safe; {@link #quantile(double)}, {@link #cdf(double)}, and {@link #merge(TDigest)}
+ * may flush and mutate internal state (including the source digest during {@code merge}).
  */
 public final class MergingDigest implements TDigest {
+    public static final double MAX_COMPRESSION = 1_000_000.0;
     private final double compression;
     private final ScaleFunction scale;
 
@@ -50,8 +54,9 @@ public final class MergingDigest implements TDigest {
      * @param scale non-null {@link ScaleFunction}
      */
     public MergingDigest(double compression, ScaleFunction scale) {
-        if (compression <= 0.0 || !Double.isFinite(compression)) {
-            throw new IllegalArgumentException("compression must be finite and positive: " + compression);
+        if (compression <= 0.0 || !Double.isFinite(compression) || compression > MAX_COMPRESSION) {
+            throw new IllegalArgumentException(
+                    "compression must be finite in (0, " + MAX_COMPRESSION + "]: " + compression);
         }
         this.scale = Objects.requireNonNull(scale, "scale must not be null");
         this.compression = compression;
@@ -96,6 +101,18 @@ public final class MergingDigest implements TDigest {
     public void merge(TDigest other) {
         Objects.requireNonNull(other, "other must not be null");
         if (other == this) {
+            if (this.totalWeight == 0.0) {
+                return;
+            }
+            flush();
+            int count = this.centroidCount;
+            double[] snapMeans = Arrays.copyOf(this.means, count);
+            double[] snapWeights = Arrays.copyOf(this.weights, count);
+            boolean snapUniform = this.uniformCollapsed;
+            for (int i = 0; i < count; i++) {
+                addBuffered(snapMeans[i], snapWeights[i], snapUniform);
+            }
+            flush();
             return;
         }
         if (!(other instanceof MergingDigest md)) {
