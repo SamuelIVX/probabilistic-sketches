@@ -41,20 +41,20 @@ From [docs/results/memory.csv](docs/results/memory.csv) (includes retained works
 
 After the initial baseline (`results/jmh.csv`), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
 
-| Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr15.csv`, `counting-bloom-jmh.csv`) | Change | Alloc / op |
+| Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr15.csv`, `after-pr16.csv`, `counting-bloom-opt.csv`) | Change | Alloc / op |
 |---|---:|---:|---:|---:|
 | `CuckooBenchmark.add` (`0.9` load) | 4.83M ops/s | **13.42M ops/s** | **2.78×** | 0.18 B/op |
 | `CuckooBenchmark.add` (`0.5` load) | 32.32M ops/s | **42.30M ops/s** | **1.31×** | 0.08 B/op |
 | `CuckooBenchmark.mightContain` (`0.5` load) | 36.77M ops/s | **49.85M ops/s** | **1.36×** | 0.014 B/op |
 | `CuckooBenchmark.mightContain` (`0.9` load) | 35.56M ops/s | **44.17M ops/s** | **1.24×** | 0.019 B/op |
-| `BloomBenchmark.add` | — | **71.77M ops/s** | Baseline (no delete) | 0.016 B/op |
-| `BloomBenchmark.mightContain` | — | **67.75M ops/s** | Baseline (no delete) | 0.017 B/op |
-| `CountingBloomBenchmark.add` | — | **51.64M ops/s** | Supports delete (batch=8,192) | 19.20 B/op |
-| `CountingBloomBenchmark.mightContain` | — | **67.57M ops/s** | Supports delete (2.85× Cuckoo RAM) | 0.012 B/op |
-| `CmsBenchmark.add` (`LONG, CONSERVATIVE`) | 25.33M ops/s | **39.72M ops/s** | **1.57×** | 0.047 B/op |
-| `CmsBenchmark.add` (`INT, CONSERVATIVE`) | 27.17M ops/s | **40.51M ops/s** | **1.49×** | 0.046 B/op |
-| `CmsBenchmark.add` (`INT, PLAIN`) | 52.51M ops/s | **71.39M ops/s** | **1.36×** | 0.026 B/op |
-| `CmsBenchmark.add` (`LONG, PLAIN`) | 86.15M ops/s | **79.27M ops/s** | 0.92× | 0.023 B/op |
+| `BloomBenchmark.add` | — | **70.18M ops/s** | Baseline (no delete) | 0.016 B/op |
+| `BloomBenchmark.mightContain` | — | **66.78M ops/s** | Baseline (no delete) | 0.017 B/op |
+| `CountingBloomBenchmark.add` | — | **62.89M ops/s** | Supports delete (batch=8,192) | 19.20 B/op |
+| `CountingBloomBenchmark.mightContain` | — | **67.20M ops/s** | Supports delete (2.85× Cuckoo RAM) | 0.012 B/op |
+| `CmsBenchmark.add` (`LONG, CONSERVATIVE`) | 25.33M ops/s | **43.06M ops/s** | **1.70×** | 0.043 B/op |
+| `CmsBenchmark.add` (`INT, CONSERVATIVE`) | 27.17M ops/s | **42.84M ops/s** | **1.58×** | 0.043 B/op |
+| `CmsBenchmark.add` (`INT, PLAIN`) | 52.51M ops/s | **65.07M ops/s** | **1.24×** | 0.028 B/op |
+| `CmsBenchmark.add` (`LONG, PLAIN`) | 86.15M ops/s | **65.50M ops/s** | 0.76× | 0.028 B/op |
 | `HllBenchmark.add` (`BYTE, p=12`) | 114.00M ops/s | **156.81M ops/s** | **1.38×** | 0.012 B/op |
 | `HllBenchmark.add` (`BYTE, p=14`) | 106.15M ops/s | **153.93M ops/s** | **1.45×** | 0.012 B/op |
 | `HllBenchmark.add` (`PACKED, p=12`) | 98.41M ops/s | **128.86M ops/s** | **1.31×** | 0.014 B/op |
@@ -65,8 +65,6 @@ After the initial baseline (`results/jmh.csv`), we removed per-call allocations 
 | `TDigestBenchmark.add` (`compression=100`) | 10.87M ops/s | **15.95M ops/s** | **1.47×** (alloc: 60.2→0.51 B/op) | 0.511 B/op |
 | `TDigestBenchmark.add` (`compression=200`) | 10.16M ops/s | **14.66M ops/s** | **1.44×** (alloc: 62.4→1.00 B/op) | 1.004 B/op |
 | `ExactBaselineBenchmark.quantileAdd` | OOM (>3.2 GB) | **783.81M ops/s** | Fixed (batch=65,536) | 16.0 B/op |
-
-Latest targeted results are saved in [docs/results/after-pr15.csv](docs/results/after-pr15.csv), [docs/results/counting-bloom-jmh.csv](docs/results/counting-bloom-jmh.csv), and [docs/results/bloom.csv](docs/results/bloom.csv). Eliminating `MergingDigest.flush()` allocations (primitive `int[]` heapsort + reusable scratch buffers) cut t-digest allocation by **62×–206×** (the remaining `0.26–1.00 B/op` is only the per-batch `new MergingDigest(...)` setup) and dropped GC pauses from `48–50` to `0` (`compression=100/200`) and `2` (`compression=50`). Single-threaded `HarnessMain --trials 20 --max-n 10000` also dropped from over 5 minutes (cancelled) to under 10 seconds.
 
 ### Empirical error plots
 

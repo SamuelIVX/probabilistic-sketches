@@ -115,11 +115,7 @@ class CountingBloomFilterTest {
     @Test
     void sizeInBytesIncludesCountersAndHashScratch() {
         CountingBloomFilter filter = new CountingBloomFilter(16_384, 0.01, new Murmur3_128(11L));
-        assertEquals(
-                (long) filter.slotCount()
-                        + 2L * Long.BYTES
-                        + (long) filter.hashCount() * Integer.BYTES,
-                filter.sizeInBytes());
+        assertEquals((long) filter.slotCount() + 2L * Long.BYTES, filter.sizeInBytes());
     }
 
     @Test
