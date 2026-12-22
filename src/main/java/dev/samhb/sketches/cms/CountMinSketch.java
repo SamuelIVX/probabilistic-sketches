@@ -8,8 +8,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cormode &amp; Muthukrishnan (2005) Count-Min Sketch with selectable {@code LONG} ({@code long[][]})
- * and compact {@code INT} ({@code int[][]}) counter backends.
+ * Cormode &amp; Muthukrishnan (2005) Count-Min Sketch with selectable flat 1D {@code LONG}
+ * ({@code long[]}) and compact {@code INT} ({@code int[]}) counter backends. Not thread-safe;
+ * confine each instance to a single thread.
  */
 public class CountMinSketch implements FrequencySketch {
     /** Counter storage backend. */
@@ -110,6 +111,13 @@ public class CountMinSketch implements FrequencySketch {
             return;
         }
 
+        // Fail closed before mutating any row if any target cell would overflow Long.MAX_VALUE.
+        for (int i = 0, base = 0; i < d; i++, base += w) {
+            int col = (int) (h1 + (long) i * h2) & mask;
+            if (longTable[base + col] == Long.MAX_VALUE) {
+                throw new ArithmeticException("LONG counter overflow at row " + i);
+            }
+        }
         long minAfter = Long.MAX_VALUE;
         for (int i = 0, base = 0; i < d; i++, base += w) {
             int idx = base + ((int) (h1 + (long) i * h2) & mask);
@@ -146,18 +154,21 @@ public class CountMinSketch implements FrequencySketch {
     @Override
     public long sizeInBytes() {
         long bytesPerCell = (backend == Backend.LONG) ? Long.BYTES : Integer.BYTES;
-        return (long) d * (long) w * bytesPerCell + (long) hashOut.length * Long.BYTES;
+        return (long) d * (long) w * bytesPerCell
+                + (long) hashOut.length * Long.BYTES
+                + top.sizeInBytes();
     }
 
     /**
      * Merges {@code other}'s counter table into this sketch via element-wise summation. Fails
-     * closed before mutating any cell if any sum would overflow the target backend. Supports
-     * merging across {@code LONG} and {@code INT} backends; callers must ensure both sketches share
-     * the same hash function/seed. Does not merge the optional {@link #heavyHitters()} cache.
+     * closed before mutating any cell if dimensions differ, hashers are incompatible, or any sum
+     * would overflow the target backend. Supports merging across {@code LONG} and {@code INT}
+     * backends. Clears the optional candidate {@link #heavyHitters()} cache so stale pre-merge
+     * counts are never returned. Self-merge doubles counts.
      *
-     * @param other non-null sketch with identical dimensions {@code (w, d)}
+     * @param other non-null sketch with identical dimensions {@code (w, d)} and compatible hasher
      * @throws NullPointerException if {@code other} is null
-     * @throws IllegalArgumentException if dimensions differ
+     * @throws IllegalArgumentException if dimensions or hash identities differ
      * @throws ArithmeticException if any cell sum would overflow {@code this} backend
      */
     public void merge(CountMinSketch other) {
@@ -174,6 +185,7 @@ public class CountMinSketch implements FrequencySketch {
                             + other.d
                             + ")");
         }
+        Hasher.requireCompatible(this.hasher, other.hasher);
         int total = w * d;
         if (this.backend == Backend.INT) {
             for (int idx = 0; idx < total; idx++) {
@@ -187,6 +199,7 @@ public class CountMinSketch implements FrequencySketch {
                 long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
                 this.intTable[idx] += (int) rhs;
             }
+            top.clear();
             return;
         }
         for (int idx = 0; idx < total; idx++) {
@@ -197,6 +210,7 @@ public class CountMinSketch implements FrequencySketch {
             long rhs = (other.backend == Backend.LONG) ? other.longTable[idx] : other.intTable[idx];
             this.longTable[idx] += rhs;
         }
+        top.clear();
     }
 
     protected final long getCell(int row, int col) {
@@ -208,10 +222,16 @@ public class CountMinSketch implements FrequencySketch {
         intTable[row * w + col] = value;
     }
 
+    final void setLongCellForTest(int row, int col, long value) {
+        longTable[row * w + col] = value;
+    }
+
     protected final long incrementCell(int row, int col) {
         int idx = row * w + col;
         if (backend == Backend.LONG) {
-            return ++longTable[idx];
+            long next = Math.addExact(longTable[idx], 1L);
+            longTable[idx] = next;
+            return next;
         }
         int next = Math.addExact(intTable[idx], 1);
         intTable[idx] = next;

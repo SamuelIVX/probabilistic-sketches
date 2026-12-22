@@ -61,6 +61,11 @@ public final class XxHash64 implements Hasher {
     }
 
     @Override
+    public HashIdentity identity() {
+        return new HashIdentity("xxhash64", 1, seed, "le-blocks-be-long");
+    }
+
+    @Override
     public Hasher reseed(long newSeed) {
         return new XxHash64(newSeed);
     }

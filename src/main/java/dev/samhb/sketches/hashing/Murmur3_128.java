@@ -133,6 +133,11 @@ public final class Murmur3_128 implements Hasher {
     }
 
     @Override
+    public HashIdentity identity() {
+        return new HashIdentity("murmur3_128", 1, seed, "le-blocks-be-long");
+    }
+
+    @Override
     public Hasher reseed(long newSeed) {
         return new Murmur3_128(newSeed);
     }

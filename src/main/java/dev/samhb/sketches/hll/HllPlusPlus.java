@@ -7,7 +7,9 @@ import java.util.Objects;
 /**
  * Heule et al. (2013) HyperLogLog++ cardinality estimator: 64-bit hashing (no {@code 2^32}
  * large-range correction), empirical small-to-mid-range bias subtraction, Heule linear-counting
- * switchover thresholds, and optional {@code SPARSE}-to-dense ({@code PACKED}) representation.
+ * switchover thresholds, and optional {@code SPARSE}-to-dense ({@code PACKED}) storage using the
+ * same {@code p}-bit register index (a sparse storage optimization, not the paper's higher-precision
+ * 25-bit sparse encoding). Not thread-safe; confine each instance to a single thread.
  */
 public final class HllPlusPlus extends HyperLogLog {
     private static final int INITIAL_SPARSE_CAPACITY = 16;
@@ -115,6 +117,7 @@ public final class HllPlusPlus extends HyperLogLog {
             throw new IllegalArgumentException(
                     "precision mismatch: this p=" + this.p + ", other p=" + other.p);
         }
+        Hasher.requireCompatible(this.hasher, other.hasher);
         if (other == this) {
             return;
         }

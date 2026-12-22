@@ -141,6 +141,12 @@ class HllPlusPlusTest {
         HllPlusPlus s3 = HllPlusPlus.of(12, "SPARSE", hasher);
         s3.add(999L);
         ref.add(999L);
+        // C01: incompatible merge rejected BEFORE promoting sparse to dense
+        HllPlusPlus diffSeed = HllPlusPlus.of(12, "PACKED", new Murmur3_128(999L));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> s3.merge(diffSeed));
+        assertTrue(s3.isSparse());
+
         s3.merge(ref);
         assertFalse(s3.isSparse());
         assertEquals(ref.estimateCardinality(), s3.estimateCardinality(), 1e-12);

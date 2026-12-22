@@ -120,14 +120,19 @@ class CountMinSketchTest {
         CmsDimensions dim = CmsDimensions.of(0.01, 0.01);
         CountMinSketch cms = new CountMinSketch(dim, new XxHash64(3L), 3);
         long initialBytes = cms.sizeInBytes();
-        assertEquals((long) dim.depth() * dim.width() * Long.BYTES + 2L * Long.BYTES, initialBytes);
+        assertEquals(
+                (long) dim.depth() * dim.width() * Long.BYTES
+                        + 2L * Long.BYTES
+                        + 3L * Integer.BYTES,
+                initialBytes);
 
         for (int i = 0; i < 50; i++) cms.add(10L);
         for (int i = 0; i < 30; i++) cms.add(20L);
         for (int i = 0; i < 20; i++) cms.add(30L);
         for (int i = 0; i < 500; i++) cms.add(1000L + i);
 
-        assertEquals(initialBytes, cms.sizeInBytes());
+        // Bounded by topK=3 entries of 8-byte keys (independent of 503 distinct keys)
+        assertEquals(initialBytes + 3L * Long.BYTES, cms.sizeInBytes());
         List<Map.Entry<byte[], Long>> top = cms.heavyHitters();
         assertEquals(3, top.size());
         assertTrue(top.get(0).getValue() >= 50L);
@@ -141,8 +146,8 @@ class CountMinSketchTest {
         Hasher h = new Murmur3_128(9L);
         CountMinSketch longCms = CountMinSketch.of(dim, h, 5, "LONG");
         CountMinSketch intCms = CountMinSketch.of(dim, h, 5, "INT");
-        long hashScratchBytes = 2L * Long.BYTES;
-        assertEquals((longCms.sizeInBytes() - hashScratchBytes) / 2L, intCms.sizeInBytes() - hashScratchBytes);
+        long overheadBytes = 2L * Long.BYTES + 5L * Integer.BYTES;
+        assertEquals((longCms.sizeInBytes() - overheadBytes) / 2L, intCms.sizeInBytes() - overheadBytes);
 
         Iterator<byte[]> it = new UniformStream(11L, 200L).keys(5_000);
         while (it.hasNext()) {
@@ -224,5 +229,39 @@ class CountMinSketchTest {
         assertThrows(NullPointerException.class, () -> a.merge(null));
         CountMinSketch wrongDim = CountMinSketch.of(new CmsDimensions(16, 4), h, 0, "LONG");
         assertThrows(IllegalArgumentException.class, () -> a.merge(wrongDim));
+
+        // C01: incompatible hash seed / algorithm rejected without mutation
+        CountMinSketch diffSeed = CountMinSketch.of(dim, new Murmur3_128(99L), 0, "LONG");
+        CountMinSketch diffAlgo = CountMinSketch.of(dim, new XxHash64(21L), 0, "LONG");
+        assertThrows(IllegalArgumentException.class, () -> a.merge(diffSeed));
+        assertThrows(IllegalArgumentException.class, () -> a.merge(diffAlgo));
+
+        // C04: merge clears candidate heavy-hitters cache so stale counts are never exposed
+        CountMinSketch dstTop = CountMinSketch.of(new CmsDimensions(16, 4), h, 3, "LONG");
+        CountMinSketch srcTop = CountMinSketch.of(new CmsDimensions(16, 4), new Murmur3_128(21L), 3, "LONG");
+        dstTop.add(1L);
+        srcTop.add(2L);
+        assertEquals(1, dstTop.heavyHitters().size());
+        dstTop.merge(srcTop);
+        assertTrue(dstTop.heavyHitters().isEmpty());
+
+        // C03: LONG overflow in later row fails atomically without mutating earlier rows
+        CountMinSketch longOverflow = CountMinSketch.of(new CmsDimensions(16, 4), h, 2, "LONG");
+        byte[] targetKey = LongCodec.toBytes(333L);
+        long[] h128 = h.hash128(targetKey, 0, targetKey.length);
+        int row3Col = (int) (h128[0] + 3L * (h128[1] | 1L)) & 15;
+        longOverflow.setLongCellForTest(3, row3Col, Long.MAX_VALUE);
+        assertThrows(ArithmeticException.class, () -> longOverflow.add(targetKey));
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 16; col++) {
+                assertEquals(0L, longOverflow.getCell(row, col));
+            }
+        }
+        assertTrue(longOverflow.heavyHitters().isEmpty());
+
+        // C12: CmsDimensions compact constructor rejects invalid dimensions directly
+        assertThrows(IllegalArgumentException.class, () -> new CmsDimensions(0, 4));
+        assertThrows(IllegalArgumentException.class, () -> new CmsDimensions(3, 4));
+        assertThrows(IllegalArgumentException.class, () -> new CmsDimensions(16, 0));
     }
 }

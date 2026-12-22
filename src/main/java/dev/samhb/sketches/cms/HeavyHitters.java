@@ -9,14 +9,17 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Bounded top-k indexed min-heap tracking heavy hitters observed during Count-Min ingestion with
- * {@code O(log k)} key updates.
+ * Bounded top-k indexed min-heap tracking heuristic candidate heavy hitters observed during
+ * Count-Min ingestion with {@code O(log k)} key updates. Estimates are updated only when a key is
+ * offered; collision-driven increases to other keys are not reflected retroactively, and this
+ * structure does not guarantee exact global top-K.
  */
 public final class HeavyHitters {
     private final int k;
     private final EntryNode[] heap;
     private final Map<KeyBytes, EntryNode> byKey;
     private int size;
+    private long keyBytes;
 
     /**
      * Creates a heavy-hitters tracker bounded to {@code topK} distinct keys.
@@ -58,18 +61,37 @@ public final class HeavyHitters {
             EntryNode node = new EntryNode(owned, est, size);
             byKey.put(owned, node);
             heap[size] = node;
+            keyBytes += owned.bytes.length;
             siftUp(size++);
             return;
         }
         EntryNode smallest = heap[0];
         if (est > smallest.count) {
             byKey.remove(smallest.key);
+            keyBytes -= smallest.key.bytes.length;
             KeyBytes owned = new KeyBytes(key, true);
             EntryNode replacement = new EntryNode(owned, est, 0);
             byKey.put(owned, replacement);
             heap[0] = replacement;
+            keyBytes += owned.bytes.length;
             siftDown(0);
         }
+    }
+
+    /** Clears all tracked candidate heavy hitters. */
+    public void clear() {
+        byKey.clear();
+        Arrays.fill(heap, 0, size, null);
+        size = 0;
+        keyBytes = 0L;
+    }
+
+    /**
+     * Returns approximate backing bytes retained for the heap array and copied key byte arrays.
+     * Excludes JVM object headers and {@link HashMap} node/bucket overhead.
+     */
+    public long sizeInBytes() {
+        return (long) heap.length * Integer.BYTES + keyBytes;
     }
 
     /**

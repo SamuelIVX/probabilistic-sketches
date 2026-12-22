@@ -71,6 +71,26 @@ public final class QuantileOracle {
     }
 
     /**
+     * Returns the exact strict-less cumulative fraction {@code (count < x) / n}, pairing with
+     * {@link #cdf(double)} to form the empirical CDF interval {@code [F-(x), F+(x)]} under ties.
+     *
+     * @param x query threshold (non-NaN)
+     * @return cumulative fraction in {@code [0, 1]} (0.0 if empty)
+     * @throws IllegalArgumentException if {@code x} is NaN
+     */
+    public double cdfLower(double x) {
+        if (Double.isNaN(x)) {
+            throw new IllegalArgumentException("x must not be NaN");
+        }
+        if (size == 0) {
+            return 0.0;
+        }
+        ensureSorted();
+        int idx = lowerBound(values, size, x);
+        return (double) idx / size;
+    }
+
+    /**
      * Returns the backing {@code double[]} storage footprint in bytes (including spare capacity).
      *
      * @return backing array size in bytes
@@ -84,6 +104,20 @@ public final class QuantileOracle {
             Arrays.sort(values, 0, size);
             sorted = true;
         }
+    }
+
+    private static int lowerBound(double[] arr, int len, double target) {
+        int lo = 0;
+        int hi = len;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (arr[mid] < target) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
     }
 
     private static int upperBound(double[] arr, int len, double target) {

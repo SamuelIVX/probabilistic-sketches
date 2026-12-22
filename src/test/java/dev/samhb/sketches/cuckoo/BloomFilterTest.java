@@ -75,4 +75,53 @@ class BloomFilterTest {
         assertEquals(bloom.bitCount() / 8L + 2L * Long.BYTES, bloom.sizeInBytes());
         assertTrue(bloom.hashCount() >= 6 && bloom.hashCount() <= 8);
     }
+
+    @Test
+    void wordIndexAndBitMaskDoNotTruncateAbove32Bits() {
+        assertEquals(0, BloomFilter.wordIndex(0L));
+        assertEquals(0, BloomFilter.wordIndex(63L));
+        assertEquals(1, BloomFilter.wordIndex(64L));
+        assertEquals(1 << 25, BloomFilter.wordIndex(1L << 31));
+        assertEquals(1 << 26, BloomFilter.wordIndex(1L << 32));
+        assertEquals((1 << 26) + 1, BloomFilter.wordIndex((1L << 32) + 65L));
+        assertEquals(1L << 1, BloomFilter.bitMask((1L << 32) + 65L));
+        long maxBit = (long) Integer.MAX_VALUE * Long.SIZE - 1L;
+        assertEquals(Integer.MAX_VALUE - 1, BloomFilter.wordIndex(maxBit));
+        assertEquals(1L << 63, BloomFilter.bitMask(maxBit));
+    }
+
+    @Test
+    void mergeRejectsIncompatibleHashersWithoutMutatingDestination() {
+        BloomFilter dst = new BloomFilter(256, 0.01, new Murmur3_128(1L));
+        BloomFilter sameSeed = new BloomFilter(256, 0.01, new Murmur3_128(1L));
+        BloomFilter diffSeed = new BloomFilter(256, 0.01, new Murmur3_128(2L));
+        byte[] key = LongCodec.toBytes(42L);
+        sameSeed.add(key);
+        diffSeed.add(LongCodec.toBytes(99L));
+
+        dst.merge(sameSeed);
+        assertTrue(dst.mightContain(key));
+
+        assertThrows(IllegalArgumentException.class, () -> dst.merge(diffSeed));
+        Hasher custom =
+                new Hasher() {
+                    @Override
+                    public long hash64(byte[] data, int off, int len) {
+                        return 0L;
+                    }
+
+                    @Override
+                    public long[] hash128(byte[] data, int off, int len) {
+                        return new long[] {0L, 1L};
+                    }
+
+                    @Override
+                    public Hasher reseed(long seed) {
+                        return this;
+                    }
+                };
+        BloomFilter customFilter = new BloomFilter(256, 0.01, custom);
+        assertThrows(IllegalArgumentException.class, () -> dst.merge(customFilter));
+        assertTrue(dst.mightContain(key));
+    }
 }

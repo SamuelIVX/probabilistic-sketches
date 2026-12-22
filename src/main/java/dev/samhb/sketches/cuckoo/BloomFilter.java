@@ -57,8 +57,8 @@ public final class BloomFilter implements MembershipFilter {
         long h1 = hashOut[0];
         long h2 = hashOut[1] | 1L;
         for (int i = 0; i < hashCount; i++) {
-            int bit = (int) Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
-            words[bit >>> 6] |= 1L << bit;
+            long bit = Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
+            words[wordIndex(bit)] |= bitMask(bit);
         }
     }
 
@@ -69,12 +69,20 @@ public final class BloomFilter implements MembershipFilter {
         long h1 = hashOut[0];
         long h2 = hashOut[1] | 1L;
         for (int i = 0; i < hashCount; i++) {
-            int bit = (int) Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
-            if ((words[bit >>> 6] & (1L << bit)) == 0L) {
+            long bit = Long.remainderUnsigned(h1 + (long) i * h2, bitCount);
+            if ((words[wordIndex(bit)] & bitMask(bit)) == 0L) {
                 return false;
             }
         }
         return true;
+    }
+
+    static int wordIndex(long bitIndex) {
+        return (int) (bitIndex >>> 6);
+    }
+
+    static long bitMask(long bitIndex) {
+        return 1L << bitIndex;
     }
 
     /**
@@ -89,9 +97,10 @@ public final class BloomFilter implements MembershipFilter {
 
     /**
      * Merges {@code other} into this filter via bitwise OR. Both filters must share identical bit
-     * count, hash count, and hash function/seed.
+     * count, hash count, and compatible hash identity/seed. Single-threaded; do not mutate
+     * concurrently.
      *
-     * @param other non-null Bloom filter with matching dimensions
+     * @param other non-null Bloom filter with matching dimensions and compatible hasher
      */
     public void merge(BloomFilter other) {
         Objects.requireNonNull(other, "other must not be null");
@@ -107,6 +116,7 @@ public final class BloomFilter implements MembershipFilter {
                             + other.hashCount
                             + ")");
         }
+        Hasher.requireCompatible(this.hasher, other.hasher);
         for (int i = 0; i < words.length; i++) {
             this.words[i] |= other.words[i];
         }
