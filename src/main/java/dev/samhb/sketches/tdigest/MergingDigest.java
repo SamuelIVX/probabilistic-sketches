@@ -233,6 +233,116 @@ public final class MergingDigest implements TDigest {
         return Math.min(1.0, (weightSoFar + remaining * tailFrac) / totalWeight);
     }
 
+    /** Returns the configured compression parameter. */
+    public double compression() {
+        return compression;
+    }
+
+    /** Returns the configured {@link ScaleFunction}. */
+    public ScaleFunction scale() {
+        return scale;
+    }
+
+    /** Returns the minimum observed value ({@code +Infinity} if empty). */
+    public double min() {
+        return min;
+    }
+
+    /** Returns the maximum observed value ({@code -Infinity} if empty). */
+    public double max() {
+        return max;
+    }
+
+    /** Returns the total ingested weight. */
+    public double totalWeight() {
+        return totalWeight;
+    }
+
+    /** Returns whether all samples have been identical and collapsed into one centroid. */
+    public boolean isUniformCollapsed() {
+        return uniformCollapsed;
+    }
+
+    /**
+     * Reconstructs a {@link MergingDigest} from flushed centroid snapshot arrays.
+     */
+    public static MergingDigest fromCentroids(
+            double compression,
+            ScaleFunction scale,
+            double min,
+            double max,
+            double totalWeight,
+            boolean uniformCollapsed,
+            double[] means,
+            double[] weights) {
+        Objects.requireNonNull(means, "means must not be null");
+        Objects.requireNonNull(weights, "weights must not be null");
+        if (means.length != weights.length) {
+            throw new IllegalArgumentException(
+                    "means/weights length mismatch: " + means.length + " vs " + weights.length);
+        }
+        if (!Double.isFinite(totalWeight) || totalWeight < 0.0) {
+            throw new IllegalArgumentException("invalid totalWeight: " + totalWeight);
+        }
+        MergingDigest digest = new MergingDigest(compression, scale);
+        if (means.length == 0) {
+            if (totalWeight != 0.0) {
+                throw new IllegalArgumentException("non-zero totalWeight with zero centroids");
+            }
+            return digest;
+        }
+        if (totalWeight <= 0.0) {
+            throw new IllegalArgumentException("non-empty digest requires totalWeight > 0: " + totalWeight);
+        }
+        if (!Double.isFinite(min) || !Double.isFinite(max) || min > max) {
+            throw new IllegalArgumentException("invalid min/max: min=" + min + ", max=" + max);
+        }
+        double weightSum = 0.0;
+        double prevMean = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < means.length; i++) {
+            double m = means[i];
+            double w = weights[i];
+            if (!Double.isFinite(m) || m < min || m > max) {
+                throw new IllegalArgumentException(
+                        "centroid mean out of [" + min + ", " + max + "] at " + i + ": " + m);
+            }
+            if (m < prevMean) {
+                throw new IllegalArgumentException("centroid means must be sorted non-decreasing at " + i);
+            }
+            if (!Double.isFinite(w) || w <= 0.0) {
+                throw new IllegalArgumentException("centroid weight must be finite and > 0 at " + i + ": " + w);
+            }
+            prevMean = m;
+            weightSum += w;
+        }
+        double tol = Math.max(1e-9, Math.abs(totalWeight) * 1e-9);
+        if (!Double.isFinite(weightSum) || Math.abs(weightSum - totalWeight) > tol) {
+            throw new IllegalArgumentException(
+                    "centroid weight sum mismatch: sum=" + weightSum + ", totalWeight=" + totalWeight);
+        }
+        if (uniformCollapsed && (means.length != 1 || min != max || means[0] != min)) {
+            throw new IllegalArgumentException("inconsistent uniformCollapsed metadata");
+        }
+        digest.min = min;
+        digest.max = max;
+        digest.totalWeight = totalWeight;
+        digest.mergedWeight = totalWeight;
+        digest.uniformCollapsed = uniformCollapsed;
+        digest.means = Arrays.copyOf(means, means.length);
+        digest.weights = Arrays.copyOf(weights, weights.length);
+        digest.centroidCount = means.length;
+        int scratch = digest.centroidCount + digest.bufferMeans.length;
+        if (digest.allMeans.length < scratch) {
+            digest.allMeans = new double[scratch];
+            digest.allWeights = new double[scratch];
+            digest.splittable = new boolean[scratch];
+            digest.order = new int[scratch];
+            digest.outMeans = new double[scratch];
+            digest.outWeights = new double[scratch];
+        }
+        return digest;
+    }
+
     @Override
     public int centroidCount() {
         flush();
@@ -255,8 +365,8 @@ public final class MergingDigest implements TDigest {
         return doubleArrays * Double.BYTES + boolArrays + intArrays * Integer.BYTES;
     }
 
-    /** Returns an array copy of current sorted centroids (for testing/inspection). */
-    Centroid[] centroids() {
+    /** Returns a flushed snapshot of current sorted centroids. */
+    public Centroid[] centroids() {
         flush();
         Centroid[] out = new Centroid[centroidCount];
         for (int i = 0; i < centroidCount; i++) {

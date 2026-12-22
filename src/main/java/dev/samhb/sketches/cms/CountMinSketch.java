@@ -213,6 +213,66 @@ public class CountMinSketch implements FrequencySketch {
         top.clear();
     }
 
+    /** Returns the table width {@code w} (power of two). */
+    public final int width() {
+        return w;
+    }
+
+    /** Returns the table depth {@code d}. */
+    public final int depth() {
+        return d;
+    }
+
+    /** Returns the counter storage backend ({@code LONG} or {@code INT}). */
+    public final Backend backend() {
+        return backend;
+    }
+
+    /** Returns the configured {@link Hasher} instance. */
+    public final Hasher hasher() {
+        return hasher;
+    }
+
+    /** Returns the counter value at {@code (row, col)}. */
+    public final long cellAt(int row, int col) {
+        Objects.checkIndex(row, d);
+        Objects.checkIndex(col, w);
+        return getCell(row, col);
+    }
+
+    /**
+     * Reconstructs a {@link CountMinSketch} from a flat row-major counter snapshot of length
+     * {@code width * depth}.
+     */
+    public static CountMinSketch fromCells(
+            CmsDimensions dim, Backend backend, Hasher hasher, int topK, long[] flatCells) {
+        Objects.requireNonNull(flatCells, "flatCells must not be null");
+        CountMinSketch cms = new CountMinSketch(dim, hasher, topK, backend);
+        int total = Math.multiplyExact(cms.d, cms.w);
+        if (flatCells.length != total) {
+            throw new IllegalArgumentException(
+                    "cell array length mismatch: expected " + total + ", got " + flatCells.length);
+        }
+        if (backend == Backend.INT) {
+            for (int i = 0; i < total; i++) {
+                long v = flatCells[i];
+                if (v < 0L || v > Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException("INT cell out of range at " + i + ": " + v);
+                }
+                cms.intTable[i] = (int) v;
+            }
+        } else {
+            for (int i = 0; i < total; i++) {
+                long v = flatCells[i];
+                if (v < 0L) {
+                    throw new IllegalArgumentException("LONG cell must be non-negative at " + i + ": " + v);
+                }
+                cms.longTable[i] = v;
+            }
+        }
+        return cms;
+    }
+
     protected final long getCell(int row, int col) {
         int idx = row * w + col;
         return (backend == Backend.LONG) ? longTable[idx] : intTable[idx];

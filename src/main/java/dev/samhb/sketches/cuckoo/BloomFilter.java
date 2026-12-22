@@ -132,6 +132,56 @@ public final class BloomFilter implements MembershipFilter {
         return hashCount;
     }
 
+    /** Returns the configured {@link Hasher} instance. */
+    public Hasher hasher() {
+        return hasher;
+    }
+
+    /** Returns a defensive copy of the backing {@code long[]} bitset words. */
+    public long[] copyWords() {
+        return words.clone();
+    }
+
+    private static final int MAX_HASH_COUNT = 1_000;
+
+    /** Maximum valid probe count {@code k} for a Bloom filter with {@code bitCount} bits. */
+    public static int maxHashCount(long bitCount) {
+        long fromBits = Math.max(1L, Math.round((double) bitCount * LN2));
+        return (int) Math.min(MAX_HASH_COUNT, fromBits);
+    }
+
+    /**
+     * Reconstructs a {@link BloomFilter} from a raw {@code long[]} bitset snapshot.
+     */
+    public static BloomFilter fromWords(
+            long bitCount, int hashCount, Hasher hasher, long[] words) {
+        Objects.requireNonNull(hasher, "hasher must not be null");
+        Objects.requireNonNull(words, "words must not be null");
+        if (words.length == 0) {
+            throw new IllegalArgumentException("words must not be empty");
+        }
+        if (bitCount != (long) words.length * Long.SIZE) {
+            throw new IllegalArgumentException(
+                    "bitCount mismatch: expected "
+                            + ((long) words.length * Long.SIZE)
+                            + ", got "
+                            + bitCount);
+        }
+        int maxHashes = maxHashCount(bitCount);
+        if (hashCount < 1 || hashCount > maxHashes) {
+            throw new IllegalArgumentException(
+                    "hashCount must be in [1, " + maxHashes + "]: " + hashCount);
+        }
+        return new BloomFilter(words.clone(), bitCount, hashCount, hasher);
+    }
+
+    private BloomFilter(long[] words, long bitCount, int hashCount, Hasher hasher) {
+        this.words = words;
+        this.bitCount = bitCount;
+        this.hashCount = hashCount;
+        this.hasher = hasher;
+    }
+
     @Override
     public long sizeInBytes() {
         return (long) words.length * Long.BYTES + (long) hashOut.length * Long.BYTES;
