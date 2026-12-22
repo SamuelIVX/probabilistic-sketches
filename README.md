@@ -1,9 +1,5 @@
 # probabilistic-sketches
 
-[![Build](https://github.com/SamuelIVX/probabilistic-sketches/actions/workflows/build.yml/badge.svg)](https://github.com/SamuelIVX/probabilistic-sketches/actions/workflows/build.yml)
-
-From-scratch Java 25 implementations of probabilistic data structures, tested against exact reference oracles and measured with JMH and JOL.
-
 ## The problem
 
 Counting unique users, tracking heavy hitters, computing tail latency, and checking set membership are easy when you can keep every item in memory. On a real stream, exact structures grow without bound. A `HashSet` holding 16,384 keys already retains 1.44 MB in Java. Under JMH, our exact quantile oracle (`QuantileOracle`, backed by a growable `double[]`) threw `OutOfMemoryError` in about two seconds.
@@ -39,7 +35,7 @@ From [docs/results/memory.csv](docs/results/memory.csv) (includes retained works
 
 ### Optimization progression (throughput)
 
-After the initial baseline ([docs/results/jmh.csv](docs/results/jmh.csv)), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
+After the initial baseline ([docs/results/jmh.csv](docs/results/jmh.csv)), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, added `BloomFilter` and `CountingBloomFilter` baselines, and added fail-closed `Long.MAX_VALUE` preflighting to `CMS` `LONG` (explaining `0.76×` on `LONG, PLAIN`, now matching `INT, PLAIN`):
 
 | Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr16.csv`, `counting-bloom-opt.csv`, `tdigest-p03.csv`) | Change | Alloc / op |
 |---|---:|---:|---:|---:|
@@ -75,7 +71,7 @@ Generated from a quick single-threaded run (`HarnessMain results 42 --trials 20 
 ![HyperLogLog empirical error vs 1.04/sqrt(m)](docs/results/hll.png)
 ![Count-Min Sketch over-count distribution](docs/results/cms.png)
 ![Cuckoo filter false-positive rate vs load factor](docs/results/cuckoo.png)
-![t-digest rank error vs equal-memory histogram](docs/results/tdigest.png)
+![t-digest rank error vs offline equal-memory histogram](docs/results/tdigest.png)
 
 ## How to run
 
@@ -94,8 +90,11 @@ Requires **Java 25** (Gradle wrapper is included). Plotting requires Python with
 # Run the experimental error harness (single-threaded)
 java -cp build/classes/java/main dev.samhb.sketches.harness.HarnessMain results 42 --trials 20 --max-n 10000
 
-# Plot generated CSVs (using a venv with matplotlib)
-python3 -m venv .venv && .venv/bin/pip install matplotlib
+# Run the partitioned serialization demo (4 workers -> SketchIO -> merge)
+java -cp build/classes/java/main dev.samhb.sketches.demo.PartitionedDemo
+
+# Plot generated CSVs (using a venv with pinned matplotlib)
+python3 -m venv .venv && .venv/bin/pip install -r analysis/requirements.txt
 .venv/bin/python analysis/plot_hll.py results/hll.csv results/hll.png
 .venv/bin/python analysis/plot_cms.py results/cms.csv results/cms.png
 .venv/bin/python analysis/plot_cuckoo.py results/cuckoo.csv results/cuckoo.png
@@ -104,8 +103,13 @@ python3 -m venv .venv && .venv/bin/pip install matplotlib
 
 ## Layout
 
-- `src/main/java/dev/samhb/sketches/` — sketches, hashing, streams, exact oracles, and `harness/`
+- `src/main/java/dev/samhb/sketches/` — sketches, `SketchIO`, hashing, streams, exact oracles, `harness/`, and `demo/`
 - `src/jmh/java/dev/samhb/sketches/bench/` — JMH throughput benchmarks and `MemoryProbe`
 - `src/test/java/dev/samhb/sketches/` — JUnit 5 correctness, equivalence, smoke, and memory tests
-- `analysis/` — matplotlib scripts for HLL, CMS, Cuckoo, and t-digest CSVs
+- `analysis/` — matplotlib scripts and `requirements.txt` for HLL, CMS, Cuckoo, and t-digest CSVs
+- `docs/results/` — published benchmark CSVs and empirical error plots
 - `docs/specs/active/` — design specs `01`–`07`
+
+## License
+
+MIT — see [LICENSE](LICENSE).
