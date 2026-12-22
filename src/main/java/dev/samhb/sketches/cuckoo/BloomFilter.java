@@ -132,6 +132,46 @@ public final class BloomFilter implements MembershipFilter {
         return hashCount;
     }
 
+    /** Returns the configured {@link Hasher} instance. */
+    public Hasher hasher() {
+        return hasher;
+    }
+
+    /** Returns a defensive copy of the backing {@code long[]} bitset words. */
+    public long[] copyWords() {
+        return words.clone();
+    }
+
+    /**
+     * Reconstructs a {@link BloomFilter} from a raw {@code long[]} bitset snapshot.
+     */
+    public static BloomFilter fromWords(
+            long bitCount, int hashCount, Hasher hasher, long[] words) {
+        Objects.requireNonNull(hasher, "hasher must not be null");
+        Objects.requireNonNull(words, "words must not be null");
+        if (words.length == 0) {
+            throw new IllegalArgumentException("words must not be empty");
+        }
+        if (bitCount != (long) words.length * Long.SIZE) {
+            throw new IllegalArgumentException(
+                    "bitCount mismatch: expected "
+                            + ((long) words.length * Long.SIZE)
+                            + ", got "
+                            + bitCount);
+        }
+        if (hashCount < 1) {
+            throw new IllegalArgumentException("hashCount must be >= 1: " + hashCount);
+        }
+        return new BloomFilter(words.clone(), bitCount, hashCount, hasher);
+    }
+
+    private BloomFilter(long[] words, long bitCount, int hashCount, Hasher hasher) {
+        this.words = words;
+        this.bitCount = bitCount;
+        this.hashCount = hashCount;
+        this.hasher = hasher;
+    }
+
     @Override
     public long sizeInBytes() {
         return (long) words.length * Long.BYTES + (long) hashOut.length * Long.BYTES;

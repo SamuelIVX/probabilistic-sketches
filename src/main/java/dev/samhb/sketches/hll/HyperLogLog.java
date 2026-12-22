@@ -214,7 +214,47 @@ public class HyperLogLog implements CardinalitySketch {
         return m;
     }
 
-    protected final int precision() {
+    /** Returns the configured precision {@code p} in {@code [4, 18]}. */
+    public final int precision() {
         return p;
+    }
+
+    /** Returns the register storage backend ({@code BYTE} or {@code PACKED}). */
+    public final Backend backend() {
+        return backend;
+    }
+
+    /** Returns the configured {@link Hasher} instance. */
+    public final Hasher hasher() {
+        return hasher;
+    }
+
+    /**
+     * Reconstructs a dense {@link HyperLogLog} from a validated register snapshot.
+     *
+     * @param p precision in {@code [4, 18]}
+     * @param backend target register storage backend
+     * @param hasher non-null hasher matching the snapshot's hash identity
+     * @param registers register values of length {@code 2^p}, each in {@code [0, 63]}
+     * @return reconstructed {@link HyperLogLog}
+     */
+    public static HyperLogLog fromRegisters(
+            int p, Backend backend, Hasher hasher, int[] registers) {
+        Objects.requireNonNull(registers, "registers must not be null");
+        HyperLogLog hll = new HyperLogLog(p, backend, hasher);
+        if (registers.length != hll.m) {
+            throw new IllegalArgumentException(
+                    "register length mismatch: expected " + hll.m + ", got " + registers.length);
+        }
+        for (int j = 0; j < hll.m; j++) {
+            int r = registers[j];
+            if (r < 0 || r > 63) {
+                throw new IllegalArgumentException("register value out of [0, 63] at " + j + ": " + r);
+            }
+            if (r != 0) {
+                hll.setRegister(j, r);
+            }
+        }
+        return hll;
     }
 }
