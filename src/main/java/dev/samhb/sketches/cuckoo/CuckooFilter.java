@@ -185,6 +185,11 @@ public final class CuckooFilter implements MembershipFilter {
         return table.sizeInBytes() + workspaceBytes;
     }
 
+    /**
+     * Computes the XOR-reversible alternate bucket. Note: when the masked hash of {@code fp} is
+     * {@code 0}, this returns {@code bucket} itself (single-bucket degeneracy, preserving XOR
+     * reversibility).
+     */
     int alternateBucket(int bucket, int fp) {
         return bucket ^ ((int) hasher.hashLong(fp) & mask);
     }

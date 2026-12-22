@@ -48,7 +48,7 @@ def main() -> None:
             list(td_stds),
             hist_means,
             "t-digest rank error",
-            "Equal-memory histogram rank error",
+            "Equal-memory offline histogram rank error",
         )
         ax.set_xticks(x_idx)
         ax.set_xticklabels([f"q={q}" for q in qs])

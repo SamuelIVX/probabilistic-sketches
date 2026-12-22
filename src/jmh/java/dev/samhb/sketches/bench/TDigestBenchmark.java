@@ -31,7 +31,6 @@ public class TDigestBenchmark {
     @Param({"50", "100", "200"})
     public double compression;
 
-    private MergingDigest digest;
     private double[] values;
 
     @Setup(Level.Trial)
@@ -43,19 +42,63 @@ public class TDigestBenchmark {
         }
     }
 
-    @Setup(Level.Invocation)
-    public void resetDigest() {
-        digest = new MergingDigest(compression);
+    /** Invocation-scoped digest for ingestion benchmarks only. */
+    @State(Scope.Thread)
+    public static class AddState {
+        MergingDigest digest;
+
+        @Setup(Level.Invocation)
+        public void resetDigest(TDigestBenchmark bench) {
+            digest = new MergingDigest(bench.compression);
+        }
+    }
+
+    /** Trial-scoped prebuilt digest so {@link #queryOnly} never pays invocation-reset allocation. */
+    @State(Scope.Thread)
+    public static class QueryState {
+        MergingDigest prebuiltDigest;
+
+        @Setup(Level.Trial)
+        public void initDigest(TDigestBenchmark bench) {
+            prebuiltDigest = new MergingDigest(bench.compression);
+            for (int i = 0; i < SAMPLE_COUNT; i++) {
+                prebuiltDigest.add(bench.values[i]);
+            }
+            prebuiltDigest.quantile(0.50);
+        }
     }
 
     @Benchmark
     @OperationsPerInvocation(SAMPLE_COUNT)
-    public void add(Blackhole bh) {
-        MergingDigest d = digest;
+    public void add(AddState state, Blackhole bh) {
+        MergingDigest d = state.digest;
         double[] vals = values;
         for (int i = 0; i < SAMPLE_COUNT; i++) {
             d.add(vals[i]);
         }
         bh.consume(d);
+    }
+
+    @Benchmark
+    @OperationsPerInvocation(SAMPLE_COUNT)
+    public void addAndQuery(AddState state, Blackhole bh) {
+        MergingDigest d = state.digest;
+        double[] vals = values;
+        for (int i = 0; i < SAMPLE_COUNT; i++) {
+            d.add(vals[i]);
+        }
+        bh.consume(d.quantile(0.50));
+        bh.consume(d.quantile(0.90));
+        bh.consume(d.quantile(0.99));
+        bh.consume(d.quantile(0.999));
+    }
+
+    @Benchmark
+    public void queryOnly(QueryState state, Blackhole bh) {
+        MergingDigest d = state.prebuiltDigest;
+        bh.consume(d.quantile(0.50));
+        bh.consume(d.quantile(0.90));
+        bh.consume(d.quantile(0.99));
+        bh.consume(d.quantile(0.999));
     }
 }

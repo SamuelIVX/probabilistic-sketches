@@ -1,0 +1,21 @@
+"Benchmark","Mode","Threads","Samples","Score","Score Error (99.9%)","Unit","Param: algorithm","Param: backend","Param: compression","Param: loadFactor","Param: p","Param: variant"
+"dev.samhb.sketches.bench.CmsBenchmark.add","thrpt",1,5,86153583.270315,3799118.154906,"ops/s",,LONG,,,,PLAIN
+"dev.samhb.sketches.bench.CmsBenchmark.add","thrpt",1,5,25329574.848997,4198829.305262,"ops/s",,LONG,,,,CONSERVATIVE
+"dev.samhb.sketches.bench.CmsBenchmark.add","thrpt",1,5,52506169.007334,29677787.015222,"ops/s",,INT,,,,PLAIN
+"dev.samhb.sketches.bench.CmsBenchmark.add","thrpt",1,5,27174970.042455,1123828.525324,"ops/s",,INT,,,,CONSERVATIVE
+"dev.samhb.sketches.bench.CuckooBenchmark.add","thrpt",1,5,32323426.578049,2601644.223500,"ops/s",,,,0.5,,
+"dev.samhb.sketches.bench.CuckooBenchmark.add","thrpt",1,5,4827303.839444,138601.937898,"ops/s",,,,0.9,,
+"dev.samhb.sketches.bench.CuckooBenchmark.mightContain","thrpt",1,5,36773565.793495,4544464.366892,"ops/s",,,,0.5,,
+"dev.samhb.sketches.bench.CuckooBenchmark.mightContain","thrpt",1,5,35564058.349392,1369139.222245,"ops/s",,,,0.9,,
+"dev.samhb.sketches.bench.ExactBaselineBenchmark.cardinalityAdd","thrpt",1,5,51777837.753080,5122964.630368,"ops/s",,,,,,
+"dev.samhb.sketches.bench.ExactBaselineBenchmark.frequencyAdd","thrpt",1,5,24003875.935623,6364656.884665,"ops/s",,,,,,
+"dev.samhb.sketches.bench.HashBenchmark.hash64","thrpt",1,5,140140172.215327,13450267.346671,"ops/s",MURMUR3,,,,,
+"dev.samhb.sketches.bench.HashBenchmark.hash64","thrpt",1,5,233065459.700449,72841163.936718,"ops/s",XXHASH64,,,,,
+"dev.samhb.sketches.bench.HashBenchmark.hash64","thrpt",1,5,398207546.285278,29340607.755230,"ops/s",OBJECT_HASHCODE,,,,,
+"dev.samhb.sketches.bench.HllBenchmark.add","thrpt",1,5,114001704.156981,17420365.722438,"ops/s",,BYTE,,,12,
+"dev.samhb.sketches.bench.HllBenchmark.add","thrpt",1,5,106150143.639225,12225645.724151,"ops/s",,BYTE,,,14,
+"dev.samhb.sketches.bench.HllBenchmark.add","thrpt",1,5,98411916.927639,5507108.123302,"ops/s",,PACKED,,,12,
+"dev.samhb.sketches.bench.HllBenchmark.add","thrpt",1,5,93422302.799542,16816868.708452,"ops/s",,PACKED,,,14,
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,5,11639116.330649,1313550.933522,"ops/s",,,50,,,
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,5,10874041.811146,2195131.056957,"ops/s",,,100,,,
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,5,10162603.049822,885461.791793,"ops/s",,,200,,,

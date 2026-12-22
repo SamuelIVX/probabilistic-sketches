@@ -42,21 +42,24 @@ public record CuckooParams(int fingerprintBits, int bucketSize) {
     }
 
     /**
-     * Returns the full-load approximate false-positive rate {@code 2b / 2^f}.
+     * Returns the full-load approximate false-positive rate {@code 2b / (2^f - 1)} (accounting for
+     * {@code 0} being reserved as the empty-slot sentinel). Approximation, not a strict bound.
      *
-     * @return predicted false-positive rate at full load
+     * @return approximate predicted false-positive rate at full load
      */
     public double predictedFpRate() {
-        return (2.0 * bucketSize) / (double) (1L << fingerprintBits);
+        return (2.0 * bucketSize) / (double) ((1L << fingerprintBits) - 1L);
     }
 
     /**
-     * Returns the load-aware approximate false-positive rate {@code 2b * alpha / 2^f}.
+     * Returns the load-aware approximate false-positive rate {@code 2b * alpha / (2^f - 1)}
+     * (accounting for {@code 0} being reserved as the empty-slot sentinel). Approximation, not a
+     * strict bound.
      *
      * @param loadFactor current table occupancy in {@code [0, 1]}
-     * @return load-adjusted predicted false-positive rate
+     * @return load-adjusted approximate predicted false-positive rate
      */
     public double predictedFpRate(double loadFactor) {
-        return (2.0 * bucketSize * loadFactor) / (double) (1L << fingerprintBits);
+        return (2.0 * bucketSize * loadFactor) / (double) ((1L << fingerprintBits) - 1L);
     }
 }

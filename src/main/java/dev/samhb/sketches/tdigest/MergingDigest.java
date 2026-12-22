@@ -121,6 +121,14 @@ public final class MergingDigest implements TDigest {
         if (md.totalWeight == 0.0) {
             return;
         }
+        if (this.scale != md.scale) {
+            throw new IllegalArgumentException(
+                    "scale mismatch: this=" + this.scale + ", other=" + md.scale);
+        }
+        if (Double.compare(this.compression, md.compression) != 0) {
+            throw new IllegalArgumentException(
+                    "compression mismatch: this=" + this.compression + ", other=" + md.compression);
+        }
         md.flush();
         if (md.min < this.min) {
             this.min = md.min;

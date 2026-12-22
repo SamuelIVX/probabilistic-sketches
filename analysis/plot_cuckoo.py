@@ -34,6 +34,11 @@ def main() -> None:
     if "failure" in by_alpha_f:
         alphas.append("failure")
 
+    all_fs = sorted({int(parse_config(row["config"])["f"]) for row in rows})
+    total_trials: dict[int, int] = defaultdict(int)
+    for f, fls in fail_loads.items():
+        total_trials[f] = len(fls)
+
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
     for alpha in alphas:
         by_f = by_alpha_f[alpha]
@@ -41,14 +46,20 @@ def main() -> None:
         means = [mean_and_std([v[0] for v in by_f[f]])[0] for f in fs]
         stds = [mean_and_std([v[0] for v in by_f[f]])[1] for f in fs]
         preds = [mean_and_std([v[1] for v in by_f[f]])[0] for f in fs]
+        counts = ", ".join(
+            f"f={f}: {len(by_f.get(f, []))}/{total_trials[f]}"
+            if total_trials[f]
+            else f"f={f}: {len(by_f.get(f, []))}"
+            for f in all_fs
+        )
         overlay(
             ax1,
             fs,
             means,
             stds,
             preds,
-            f"Measured FP (α={alpha})",
-            f"Predicted 2bα/2^f (α={alpha})",
+            f"Measured FP (α={alpha}, {counts})",
+            f"Predicted FP (α={alpha})",
         )
     ax1.set_yscale("log")
     ax1.set_xlabel("Fingerprint bits f")

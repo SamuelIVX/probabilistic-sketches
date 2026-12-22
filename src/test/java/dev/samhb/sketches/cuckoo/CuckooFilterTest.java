@@ -19,7 +19,7 @@ class CuckooFilterTest {
         CuckooParams p8 = CuckooParams.forFalsePositiveRate(0.032, 4);
         assertEquals(8, p8.fingerprintBits());
         assertEquals(4, p8.bucketSize());
-        assertEquals(8.0 / 256.0, p8.predictedFpRate(), 1e-12);
+        assertEquals(8.0 / 255.0, p8.predictedFpRate(), 1e-12);
 
         // Zero-excluded non-zero fingerprint count: eps=0.5, b=1 requires f=3 (2/7 <= 0.5 < 2/3)
         CuckooParams p3 = CuckooParams.forFalsePositiveRate(0.5, 1);
