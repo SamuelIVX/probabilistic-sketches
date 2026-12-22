@@ -428,23 +428,27 @@ public final class MergingDigest implements TDigest {
 
     private static void siftDown(int[] order, double[] keys, int root, int size) {
         int value = order[root];
-        double valueKey = keys[value];
         int half = size >>> 1;
         while (root < half) {
             int child = (root << 1) + 1;
             int right = child + 1;
-            double childKey = keys[order[child]];
-            if (right < size && Double.compare(keys[order[right]], childKey) > 0) {
+            int childIdx = order[child];
+            if (right < size && compareIndex(order[right], childIdx, keys) > 0) {
                 child = right;
-                childKey = keys[order[right]];
+                childIdx = order[right];
             }
-            if (Double.compare(valueKey, childKey) >= 0) {
+            if (compareIndex(value, childIdx, keys) >= 0) {
                 break;
             }
-            order[root] = order[child];
+            order[root] = childIdx;
             root = child;
         }
         order[root] = value;
+    }
+
+    private static int compareIndex(int a, int b, double[] keys) {
+        int cmp = Double.compare(keys[a], keys[b]);
+        return (cmp != 0) ? cmp : Integer.compare(a, b);
     }
 
     private static double lerp(double a, double b, double t) {

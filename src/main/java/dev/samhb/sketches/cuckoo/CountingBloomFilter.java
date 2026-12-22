@@ -18,6 +18,7 @@ public final class CountingBloomFilter implements MembershipFilter {
     private final int hashCount;
     private final Hasher hasher;
     private final long[] hashOut = new long[2];
+    private final int[] scratchPositions;
 
     /**
      * Creates a Counting Bloom filter sized for {@code expectedInsertions} at target
@@ -47,24 +48,28 @@ public final class CountingBloomFilter implements MembershipFilter {
         this.slotCount = (int) slots;
         this.counters = new byte[this.slotCount];
         this.hashCount = Math.max(1, (int) Math.round(((double) this.slotCount / expectedInsertions) * LN2));
+        this.scratchPositions = new int[this.hashCount];
     }
 
     @Override
     public void add(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        hasher.hash128(key, 0, key.length, hashOut);
-        long h1 = hashOut[0];
-        long h2 = hashOut[1] | 1L;
-        long m = slotCount;
-
+        computePositions(key);
+        int[] positions = scratchPositions;
         for (int i = 0; i < hashCount; i++) {
-            int pos = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
-            if ((counters[pos] & 0xFF) == MAX_COUNT) {
+            int pos = positions[i];
+            int count = 0;
+            for (int j = 0; j < hashCount; j++) {
+                if (positions[j] == pos) {
+                    count++;
+                }
+            }
+            if ((counters[pos] & 0xFF) + count > MAX_COUNT) {
                 throw new ArithmeticException("CountingBloomFilter counter overflow at slot " + pos);
             }
         }
         for (int i = 0; i < hashCount; i++) {
-            int pos = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
+            int pos = positions[i];
             counters[pos] = (byte) ((counters[pos] & 0xFF) + 1);
         }
     }
@@ -72,13 +77,9 @@ public final class CountingBloomFilter implements MembershipFilter {
     @Override
     public boolean mightContain(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        hasher.hash128(key, 0, key.length, hashOut);
-        long h1 = hashOut[0];
-        long h2 = hashOut[1] | 1L;
-        long m = slotCount;
+        computePositions(key);
         for (int i = 0; i < hashCount; i++) {
-            int pos = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
-            if (counters[pos] == 0) {
+            if (counters[scratchPositions[i]] == 0) {
                 return false;
             }
         }
@@ -88,29 +89,43 @@ public final class CountingBloomFilter implements MembershipFilter {
     @Override
     public boolean delete(byte[] key) {
         Objects.requireNonNull(key, "key must not be null");
-        hasher.hash128(key, 0, key.length, hashOut);
-        long h1 = hashOut[0];
-        long h2 = hashOut[1] | 1L;
-        long m = slotCount;
-
+        computePositions(key);
+        int[] positions = scratchPositions;
         for (int i = 0; i < hashCount; i++) {
-            int pos = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
-            if (counters[pos] == 0) {
+            int pos = positions[i];
+            int count = 0;
+            for (int j = 0; j < hashCount; j++) {
+                if (positions[j] == pos) {
+                    count++;
+                }
+            }
+            if ((counters[pos] & 0xFF) < count) {
                 return false;
             }
         }
         for (int i = 0; i < hashCount; i++) {
-            int pos = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
+            int pos = positions[i];
             counters[pos] = (byte) ((counters[pos] & 0xFF) - 1);
         }
         return true;
     }
 
+    private void computePositions(byte[] key) {
+        hasher.hash128(key, 0, key.length, hashOut);
+        long h1 = hashOut[0];
+        long h2 = hashOut[1] | 1L;
+        long m = slotCount;
+        for (int i = 0; i < hashCount; i++) {
+            scratchPositions[i] = (int) Long.remainderUnsigned(h1 + (long) i * h2, m);
+        }
+    }
+
     /**
-     * Merges {@code other} into this filter via element-wise counter addition. Fails closed before
+     * Merges {@code other} into this filter via element-wise counter addition. Both filters must
+     * share identical slot count, hash count, hash function, and seed. Fails closed before
      * mutating any counter if any sum would exceed {@code 255}.
      *
-     * @param other non-null Counting Bloom filter with matching dimensions
+     * @param other non-null Counting Bloom filter with matching dimensions, hash function, and seed
      */
     public void merge(CountingBloomFilter other) {
         Objects.requireNonNull(other, "other must not be null");
@@ -148,7 +163,9 @@ public final class CountingBloomFilter implements MembershipFilter {
 
     @Override
     public long sizeInBytes() {
-        return (long) counters.length + (long) hashOut.length * Long.BYTES;
+        return (long) counters.length
+                + (long) hashOut.length * Long.BYTES
+                + (long) scratchPositions.length * Integer.BYTES;
     }
 
     int getCounterForTest(int idx) {

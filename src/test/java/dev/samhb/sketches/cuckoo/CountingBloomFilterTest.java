@@ -115,6 +115,48 @@ class CountingBloomFilterTest {
     @Test
     void sizeInBytesIncludesCountersAndHashScratch() {
         CountingBloomFilter filter = new CountingBloomFilter(16_384, 0.01, new Murmur3_128(11L));
-        assertEquals((long) filter.slotCount() + 2L * Long.BYTES, filter.sizeInBytes());
+        assertEquals(
+                (long) filter.slotCount()
+                        + 2L * Long.BYTES
+                        + (long) filter.hashCount() * Integer.BYTES,
+                filter.sizeInBytes());
+    }
+
+    @Test
+    void repeatedProbePositionsFailClosedBeforeWrapping255() {
+        Hasher constant =
+                new Hasher() {
+                    @Override
+                    public long hash64(byte[] data, int off, int len) {
+                        return 0L;
+                    }
+
+                    @Override
+                    public long[] hash128(byte[] data, int off, int len) {
+                        return new long[] {0L, 815L};
+                    }
+
+                    @Override
+                    public void hash128(byte[] data, int off, int len, long[] out) {
+                        out[0] = 0L;
+                        out[1] = 815L;
+                    }
+
+                    @Override
+                    public Hasher reseed(long seed) {
+                        return this;
+                    }
+                };
+        // 100 items, fp=0.02 -> 815 slots, 6 probes; h2=815 sends every probe to slot 0
+        CountingBloomFilter filter = new CountingBloomFilter(100, 0.02, constant);
+        byte[] key = LongCodec.toBytes(1L);
+        for (int i = 0; i < 42; i++) {
+            filter.add(key);
+        }
+        int before = filter.getCounterForTest(0);
+        assertEquals(252, before);
+        assertThrows(ArithmeticException.class, () -> filter.add(key));
+        assertEquals(252, filter.getCounterForTest(0));
+        assertTrue(filter.mightContain(key));
     }
 }
