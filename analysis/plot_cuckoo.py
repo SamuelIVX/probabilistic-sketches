@@ -39,7 +39,7 @@ def main() -> None:
     for f, fls in fail_loads.items():
         total_trials[f] = len(fls)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
     for alpha in alphas:
         by_f = by_alpha_f[alpha]
         fs = sorted(by_f.keys())
@@ -47,9 +47,9 @@ def main() -> None:
         stds = [mean_and_std([v[0] for v in by_f[f]])[1] for f in fs]
         preds = [mean_and_std([v[1] for v in by_f[f]])[0] for f in fs]
         counts = ", ".join(
-            f"f={f}: {len(by_f.get(f, []))}/{total_trials[f]}"
+            f"f={f}:{len(by_f.get(f, []))}/{total_trials[f]}"
             if total_trials[f]
-            else f"f={f}: {len(by_f.get(f, []))}"
+            else f"f={f}:{len(by_f.get(f, []))}"
             for f in all_fs
         )
         overlay(
@@ -58,9 +58,27 @@ def main() -> None:
             means,
             stds,
             preds,
-            f"Measured FP (α={alpha}, {counts})",
-            f"Predicted FP (α={alpha})",
+            f"Measured α={alpha} ({counts})",
+            f"Predicted α={alpha}",
         )
+        ax1.get_legend().remove()
+    handles, labels = ax1.get_legend_handles_labels()
+    # Keep only measured line + predicted line entries (drop redundant ±1σ band swatches)
+    clean_handles = []
+    clean_labels = []
+    for h, lbl in zip(handles, labels):
+        if "±1σ band" not in lbl:
+            clean_handles.append(h)
+            clean_labels.append(lbl)
+    ax1.legend(
+        clean_handles,
+        clean_labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.15),
+        ncol=2,
+        fontsize=7.5,
+        frameon=False,
+    )
     ax1.set_yscale("log")
     ax1.set_xlabel("Fingerprint bits f")
     ax1.set_ylabel("False-positive rate")
@@ -78,6 +96,7 @@ def main() -> None:
     ax2.set_title("Achievable Load Factor Before Failure")
 
     fig.tight_layout()
+    fig.subplots_adjust(bottom=0.30)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
 
