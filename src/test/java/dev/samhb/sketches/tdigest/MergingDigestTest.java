@@ -281,6 +281,15 @@ class MergingDigestTest {
         }
         assertEquals(200.0, doubledWeight, 1e-9);
         assertEquals(medianBefore, self.quantile(0.5), 1e-9);
+
+        // C09: mismatched ScaleFunction or compression fails closed without mutating destination
+        MergingDigest k2Digest = new MergingDigest(50.0, ScaleFunction.K2);
+        k2Digest.add(1.0);
+        MergingDigest diffComp = new MergingDigest(100.0, ScaleFunction.K1);
+        diffComp.add(1.0);
+        assertThrows(IllegalArgumentException.class, () -> self.merge(k2Digest));
+        assertThrows(IllegalArgumentException.class, () -> self.merge(diffComp));
+        assertEquals(200.0, self.centroids().length > 0 ? java.util.Arrays.stream(self.centroids()).mapToDouble(Centroid::weight).sum() : 0.0, 1e-9);
     }
 
     private static double exactCdf(double[] sorted, double x) {

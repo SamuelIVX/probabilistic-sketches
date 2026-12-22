@@ -39,7 +39,7 @@ From [docs/results/memory.csv](docs/results/memory.csv) (includes retained works
 
 ### Optimization progression (throughput)
 
-After the initial baseline (`results/jmh.csv`), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
+After the initial baseline ([docs/results/jmh.csv](docs/results/jmh.csv)), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
 
 | Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr15.csv`, `after-pr16.csv`, `counting-bloom-opt.csv`) | Change | Alloc / op |
 |---|---:|---:|---:|---:|

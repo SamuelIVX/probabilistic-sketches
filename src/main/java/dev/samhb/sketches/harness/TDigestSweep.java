@@ -8,7 +8,8 @@ import java.util.Random;
 /**
  * t-digest parameter sweep over compression {@code delta}, stream distribution, and quantile
  * {@code q}, emitting tie-aware rank-interval error against {@code [exactCdfLower(est), exactCdf(est)]}
- * alongside a companion equal-memory fixed-width histogram series.
+ * alongside a companion equal-memory fixed-width <em>offline</em> histogram baseline (which uses
+ * full-stream {@code min}/{@code max} before insertion).
  */
 public final class TDigestSweep implements Sweep {
     public static final int[] COMPRESSION = {50, 100, 200, 500};

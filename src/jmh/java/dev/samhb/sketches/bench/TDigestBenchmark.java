@@ -32,15 +32,20 @@ public class TDigestBenchmark {
     public double compression;
 
     private MergingDigest digest;
+    private MergingDigest prebuiltDigest;
     private double[] values;
 
     @Setup(Level.Trial)
     public void initValues() {
         values = new double[SAMPLE_COUNT];
         Random rng = new Random(123L);
+        prebuiltDigest = new MergingDigest(compression);
         for (int i = 0; i < SAMPLE_COUNT; i++) {
-            values[i] = rng.nextGaussian();
+            double v = rng.nextGaussian();
+            values[i] = v;
+            prebuiltDigest.add(v);
         }
+        prebuiltDigest.quantile(0.50);
     }
 
     @Setup(Level.Invocation)
@@ -57,5 +62,28 @@ public class TDigestBenchmark {
             d.add(vals[i]);
         }
         bh.consume(d);
+    }
+
+    @Benchmark
+    @OperationsPerInvocation(SAMPLE_COUNT)
+    public void addAndQuery(Blackhole bh) {
+        MergingDigest d = digest;
+        double[] vals = values;
+        for (int i = 0; i < SAMPLE_COUNT; i++) {
+            d.add(vals[i]);
+        }
+        bh.consume(d.quantile(0.50));
+        bh.consume(d.quantile(0.90));
+        bh.consume(d.quantile(0.99));
+        bh.consume(d.quantile(0.999));
+    }
+
+    @Benchmark
+    public void queryOnly(Blackhole bh) {
+        MergingDigest d = prebuiltDigest;
+        bh.consume(d.quantile(0.50));
+        bh.consume(d.quantile(0.90));
+        bh.consume(d.quantile(0.99));
+        bh.consume(d.quantile(0.999));
     }
 }
