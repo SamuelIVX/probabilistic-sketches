@@ -33,14 +33,20 @@ public final class SketchIO {
     private static final byte TAG_BLOOM = 4;
 
     private static final int MAX_WORDS = Integer.MAX_VALUE;
-    private static final int MAX_CENTROIDS = 10_000_000;
+    private static final int MAX_CENTROIDS = 1_000_000;
+    /** Default maximum deserialized payload backing size (64 MiB) to fail closed against CWE-789. */
+    public static final long MAX_SNAPSHOT_BYTES = 64L * 1024L * 1024L;
 
     private SketchIO() {}
 
-    /** Serializes a {@link HyperLogLog} sketch to {@code out}. */
+    /** Serializes a base {@link HyperLogLog} sketch to {@code out}. */
     public static void writeHll(HyperLogLog hll, OutputStream out) throws IOException {
         Objects.requireNonNull(hll, "hll must not be null");
         Objects.requireNonNull(out, "out must not be null");
+        if (hll.getClass() != HyperLogLog.class) {
+            throw new IllegalArgumentException(
+                    "unsupported HyperLogLog subclass for SketchIO: " + hll.getClass().getName());
+        }
         DataOutputStream dos = new DataOutputStream(out);
         writeHeader(dos, TAG_HLL, hll.hasher().identity());
         dos.writeInt(hll.precision());
@@ -81,10 +87,18 @@ public final class SketchIO {
         return HyperLogLog.fromRegisters(p, backends[backendOrdinal], hasher, regs);
     }
 
-    /** Serializes a {@link CountMinSketch} counter table to {@code out} (excludes top-K cache). */
+    /**
+     * Serializes a plain {@link CountMinSketch} counter table to {@code out} (excludes top-K cache).
+     * Rejects subclasses such as {@code ConservativeCountMin} so conservative-update behavior is
+     * never silently dropped on restore.
+     */
     public static void writeCms(CountMinSketch cms, OutputStream out) throws IOException {
         Objects.requireNonNull(cms, "cms must not be null");
         Objects.requireNonNull(out, "out must not be null");
+        if (cms.getClass() != CountMinSketch.class) {
+            throw new IllegalArgumentException(
+                    "unsupported CountMinSketch subclass for SketchIO: " + cms.getClass().getName());
+        }
         DataOutputStream dos = new DataOutputStream(out);
         writeHeader(dos, TAG_CMS, cms.hasher().identity());
         dos.writeInt(cms.width());
@@ -118,6 +132,12 @@ public final class SketchIO {
         }
         CountMinSketch.Backend backend = backends[backendOrdinal];
         int total = Math.multiplyExact(w, d);
+        long bytesPerCell = (backend == CountMinSketch.Backend.INT) ? Integer.BYTES : Long.BYTES;
+        long payloadBytes = (long) total * bytesPerCell;
+        if (payloadBytes > MAX_SNAPSHOT_BYTES) {
+            throw new IllegalArgumentException(
+                    "CMS snapshot exceeds MAX_SNAPSHOT_BYTES (" + MAX_SNAPSHOT_BYTES + "): " + payloadBytes);
+        }
         long[] cells = new long[total];
         for (int i = 0; i < total; i++) {
             cells[i] = (backend == CountMinSketch.Backend.INT) ? dis.readInt() : dis.readLong();
@@ -200,11 +220,13 @@ public final class SketchIO {
         long bitCount = dis.readLong();
         int hashCount = dis.readInt();
         int numWords = dis.readInt();
-        if (hashCount < 1) {
-            throw new IllegalArgumentException("invalid Bloom hashCount: " + hashCount);
-        }
         if (numWords <= 0 || numWords > MAX_WORDS) {
             throw new IllegalArgumentException("invalid Bloom word count: " + numWords);
+        }
+        long payloadBytes = (long) numWords * Long.BYTES;
+        if (payloadBytes > MAX_SNAPSHOT_BYTES) {
+            throw new IllegalArgumentException(
+                    "Bloom snapshot exceeds MAX_SNAPSHOT_BYTES (" + MAX_SNAPSHOT_BYTES + "): " + payloadBytes);
         }
         if (bitCount != (long) numWords * Long.SIZE) {
             throw new IllegalArgumentException(
@@ -212,6 +234,11 @@ public final class SketchIO {
                             + ((long) numWords * Long.SIZE)
                             + ", got "
                             + bitCount);
+        }
+        int maxHashes = BloomFilter.maxHashCount(bitCount);
+        if (hashCount < 1 || hashCount > maxHashes) {
+            throw new IllegalArgumentException(
+                    "invalid Bloom hashCount (expected [1, " + maxHashes + "]): " + hashCount);
         }
         long[] words = new long[numWords];
         for (int i = 0; i < numWords; i++) {
@@ -247,6 +274,10 @@ public final class SketchIO {
         dos.write(MAGIC);
         dos.writeInt(FORMAT_VERSION);
         dos.writeByte(tag);
+        if (tag != TAG_TDIGEST && id == null) {
+            throw new IllegalArgumentException(
+                    "hasher must declare a non-null HashIdentity for SketchIO");
+        }
         dos.writeBoolean(id != null);
         if (id != null) {
             dos.writeUTF(id.algorithm());

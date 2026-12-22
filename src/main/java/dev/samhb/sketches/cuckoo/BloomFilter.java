@@ -142,6 +142,14 @@ public final class BloomFilter implements MembershipFilter {
         return words.clone();
     }
 
+    private static final int MAX_HASH_COUNT = 1_000;
+
+    /** Maximum valid probe count {@code k} for a Bloom filter with {@code bitCount} bits. */
+    public static int maxHashCount(long bitCount) {
+        long fromBits = Math.max(1L, Math.round((double) bitCount * LN2));
+        return (int) Math.min(MAX_HASH_COUNT, fromBits);
+    }
+
     /**
      * Reconstructs a {@link BloomFilter} from a raw {@code long[]} bitset snapshot.
      */
@@ -159,8 +167,10 @@ public final class BloomFilter implements MembershipFilter {
                             + ", got "
                             + bitCount);
         }
-        if (hashCount < 1) {
-            throw new IllegalArgumentException("hashCount must be >= 1: " + hashCount);
+        int maxHashes = maxHashCount(bitCount);
+        if (hashCount < 1 || hashCount > maxHashes) {
+            throw new IllegalArgumentException(
+                    "hashCount must be in [1, " + maxHashes + "]: " + hashCount);
         }
         return new BloomFilter(words.clone(), bitCount, hashCount, hasher);
     }

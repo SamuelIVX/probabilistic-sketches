@@ -185,5 +185,84 @@ class SketchIOTest {
                                 true,
                                 new double[] {0.0, 10.0},
                                 new double[] {1.0, 1.0}));
+
+        // Zero totalWeight rejected when centroids are present
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        MergingDigest.fromCentroids(
+                                50.0,
+                                ScaleFunction.K1,
+                                0.0,
+                                0.0,
+                                0.0,
+                                false,
+                                new double[] {0.0},
+                                new double[] {1e-12}));
+
+        // HllPlusPlus subclass rejected in writeHll
+        dev.samhb.sketches.hll.HllPlusPlus hllpp =
+                new dev.samhb.sketches.hll.HllPlusPlus(8, hasher);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SketchIO.writeHll(hllpp, new ByteArrayOutputStream()));
+
+        // Custom hasher with null identity rejected before writing
+        Hasher noId =
+                new Hasher() {
+                    @Override
+                    public long hash64(byte[] data, int off, int len) {
+                        return 0L;
+                    }
+
+                    @Override
+                    public long[] hash128(byte[] data, int off, int len) {
+                        return new long[] {0L, 1L};
+                    }
+
+                    @Override
+                    public Hasher reseed(long seed) {
+                        return this;
+                    }
+                };
+        HyperLogLog customHll = new HyperLogLog(8, noId);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SketchIO.writeHll(customHll, new ByteArrayOutputStream()));
+
+        // Oversized CMS snapshot rejected before allocation (CWE-789)
+        ByteArrayOutputStream hugeCms = new ByteArrayOutputStream();
+        java.io.DataOutputStream dos = new java.io.DataOutputStream(hugeCms);
+        dos.write(new byte[] {'P', 'S', 'K', '1'});
+        dos.writeInt(1);
+        dos.writeByte(2);
+        dos.writeBoolean(true);
+        Hasher.HashIdentity id = hasher.identity();
+        dos.writeUTF(id.algorithm());
+        dos.writeInt(id.version());
+        dos.writeLong(id.seed());
+        dos.writeUTF(id.keyEncoding());
+        dos.writeInt(1 << 30);
+        dos.writeInt(1);
+        dos.writeByte(CountMinSketch.Backend.LONG.ordinal());
+        dos.flush();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SketchIO.readCms(new ByteArrayInputStream(hugeCms.toByteArray()), hasher));
+
+        // BloomFilter.fromWords rejects excessive hashCount
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        BloomFilter.fromWords(
+                                64L, Integer.MAX_VALUE, hasher, new long[] {-1L}));
+
+        // ConservativeCountMin subclass rejected in writeCms
+        dev.samhb.sketches.cms.ConservativeCountMin conservative =
+                new dev.samhb.sketches.cms.ConservativeCountMin(
+                        new CmsDimensions(16, 4), hasher, 0);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SketchIO.writeCms(conservative, new ByteArrayOutputStream()));
     }
 }

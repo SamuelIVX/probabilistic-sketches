@@ -291,6 +291,9 @@ public final class MergingDigest implements TDigest {
             }
             return digest;
         }
+        if (totalWeight <= 0.0) {
+            throw new IllegalArgumentException("non-empty digest requires totalWeight > 0: " + totalWeight);
+        }
         if (!Double.isFinite(min) || !Double.isFinite(max) || min > max) {
             throw new IllegalArgumentException("invalid min/max: min=" + min + ", max=" + max);
         }
