@@ -137,7 +137,7 @@ class SweepTest {
         HarnessMain.Config def = HarnessMain.parseArgs(new String[0]);
         assertEquals(Path.of("results"), def.outputDir());
         assertEquals(42L, def.baseSeed());
-        assertEquals(4, def.sweeps().size());
+        assertEquals(5, def.sweeps().size());
 
         HarnessMain.Config pos = HarnessMain.parseArgs(new String[] {"outDir", "99"});
         assertEquals(Path.of("outDir"), pos.outputDir());
@@ -161,6 +161,17 @@ class SweepTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new HarnessMain.Config(Path.of("out"), 42L, null, null, java.util.Set.of("typo")));
+    }
+
+    @Test
+    void bloomSweepEmitsBothBloomAndCountingBloomRows(@TempDir Path tempDir) throws IOException {
+        Path csv = tempDir.resolve("bloom.csv");
+        BloomSweep sweep = new BloomSweep(42L, new double[] {0.01}, 512L, 2_000L, 2);
+        runSweepToFile(sweep, csv);
+        List<String> lines = Files.readAllLines(csv);
+        assertEquals(1 + 4, lines.size());
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("bloom,")));
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("counting_bloom,")));
     }
 
     private static List<String> deterministicColumns(Path csv) throws IOException {
