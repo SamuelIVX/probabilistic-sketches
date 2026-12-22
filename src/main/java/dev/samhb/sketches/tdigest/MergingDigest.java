@@ -20,6 +20,14 @@ public final class MergingDigest implements TDigest {
     private boolean[] bufferUniform;
     private int bufferCount;
 
+    // Reusable scratch arrays for flush() to eliminate per-flush allocations and Integer boxing.
+    private double[] allMeans;
+    private double[] allWeights;
+    private boolean[] splittable;
+    private int[] order;
+    private double[] outMeans;
+    private double[] outWeights;
+
     private double totalWeight;
     private double mergedWeight;
     private double min = Double.POSITIVE_INFINITY;
@@ -54,6 +62,13 @@ public final class MergingDigest implements TDigest {
         this.bufferMeans = new double[bufferCap];
         this.bufferWeights = new double[bufferCap];
         this.bufferUniform = new boolean[bufferCap];
+        int initialScratch = maxCentroids + bufferCap;
+        this.allMeans = new double[initialScratch];
+        this.allWeights = new double[initialScratch];
+        this.splittable = new boolean[initialScratch];
+        this.order = new int[initialScratch];
+        this.outMeans = new double[initialScratch];
+        this.outWeights = new double[initialScratch];
     }
 
     @Override
@@ -201,8 +216,18 @@ public final class MergingDigest implements TDigest {
 
     @Override
     public long sizeInBytes() {
-        return (long) (means.length + weights.length + bufferMeans.length + bufferWeights.length)
-                * Double.BYTES;
+        long doubleArrays =
+                (long) means.length
+                        + weights.length
+                        + bufferMeans.length
+                        + bufferWeights.length
+                        + allMeans.length
+                        + allWeights.length
+                        + outMeans.length
+                        + outWeights.length;
+        long boolArrays = (long) bufferUniform.length + splittable.length;
+        long intArrays = order.length;
+        return doubleArrays * Double.BYTES + boolArrays + intArrays * Integer.BYTES;
     }
 
     /** Returns an array copy of current sorted centroids (for testing/inspection). */
@@ -231,11 +256,13 @@ public final class MergingDigest implements TDigest {
             return;
         }
         int n = centroidCount + bufferCount;
-        double[] allMeans = new double[n];
-        double[] allWeights = new double[n];
-        boolean[] splittable = new boolean[n];
+        ensureScratchCapacity(n);
+        double[] allMeans = this.allMeans;
+        double[] allWeights = this.allWeights;
+        boolean[] splittable = this.splittable;
         System.arraycopy(means, 0, allMeans, 0, centroidCount);
         System.arraycopy(weights, 0, allWeights, 0, centroidCount);
+        Arrays.fill(splittable, 0, centroidCount, false);
         if (uniformCollapsed && centroidCount == 1) {
             splittable[0] = true;
         }
@@ -261,15 +288,16 @@ public final class MergingDigest implements TDigest {
         }
         uniformCollapsed = false;
 
-        Integer[] order = new Integer[n];
+        int[] order = this.order;
         for (int i = 0; i < n; i++) {
             order[i] = i;
         }
-        Arrays.sort(order, (a, b) -> Double.compare(allMeans[a], allMeans[b]));
+        sortByMean(order, allMeans, n);
 
         int outCap = Math.max(n, (int) Math.ceil(compression) + 16);
-        double[] outMeans = new double[outCap];
-        double[] outWeights = new double[outCap];
+        ensureOutCapacity(outCap);
+        double[] outMeans = this.outMeans;
+        double[] outWeights = this.outWeights;
         int outCount = 0;
 
         double weightSoFar = 0.0;
@@ -296,8 +324,9 @@ public final class MergingDigest implements TDigest {
                         curWeight = combined;
                     } else {
                         if (outCount == outMeans.length) {
-                            outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
-                            outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+                            growOutCapacity();
+                            outMeans = this.outMeans;
+                            outWeights = this.outWeights;
                         }
                         outMeans[outCount] = curMean;
                         outWeights[outCount] = curWeight;
@@ -315,8 +344,9 @@ public final class MergingDigest implements TDigest {
                     double room = maxTotalInCur - curWeight;
                     if (room <= 0.0 && curWeight > 0.0) {
                         if (outCount == outMeans.length) {
-                            outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
-                            outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+                            growOutCapacity();
+                            outMeans = this.outMeans;
+                            outWeights = this.outWeights;
                         }
                         outMeans[outCount] = curMean;
                         outWeights[outCount] = curWeight;
@@ -344,8 +374,9 @@ public final class MergingDigest implements TDigest {
         }
         if (curWeight > 0.0) {
             if (outCount == outMeans.length) {
-                outMeans = Arrays.copyOf(outMeans, outMeans.length << 1);
-                outWeights = Arrays.copyOf(outWeights, outWeights.length << 1);
+                growOutCapacity();
+                outMeans = this.outMeans;
+                outWeights = this.outWeights;
             }
             outMeans[outCount] = curMean;
             outWeights[outCount] = curWeight;
@@ -356,6 +387,68 @@ public final class MergingDigest implements TDigest {
         System.arraycopy(outMeans, 0, means, 0, outCount);
         System.arraycopy(outWeights, 0, weights, 0, outCount);
         centroidCount = outCount;
+    }
+
+    private void ensureScratchCapacity(int needed) {
+        if (allMeans.length < needed) {
+            int newCap = Math.max(needed, allMeans.length << 1);
+            allMeans = new double[newCap];
+            allWeights = new double[newCap];
+            splittable = new boolean[newCap];
+            order = new int[newCap];
+        }
+    }
+
+    private void ensureOutCapacity(int needed) {
+        if (outMeans.length < needed) {
+            int newCap = Math.max(needed, outMeans.length << 1);
+            outMeans = new double[newCap];
+            outWeights = new double[newCap];
+        }
+    }
+
+    private void growOutCapacity() {
+        int newCap = outMeans.length << 1;
+        outMeans = Arrays.copyOf(outMeans, newCap);
+        outWeights = Arrays.copyOf(outWeights, newCap);
+    }
+
+    /** Zero-allocation in-place heapsort of {@code order[0..n)} ordered by {@code keys[order[i]]}. */
+    private static void sortByMean(int[] order, double[] keys, int n) {
+        for (int i = (n >>> 1) - 1; i >= 0; i--) {
+            siftDown(order, keys, i, n);
+        }
+        for (int end = n - 1; end > 0; end--) {
+            int tmp = order[0];
+            order[0] = order[end];
+            order[end] = tmp;
+            siftDown(order, keys, 0, end);
+        }
+    }
+
+    private static void siftDown(int[] order, double[] keys, int root, int size) {
+        int value = order[root];
+        int half = size >>> 1;
+        while (root < half) {
+            int child = (root << 1) + 1;
+            int right = child + 1;
+            int childIdx = order[child];
+            if (right < size && compareIndex(order[right], childIdx, keys) > 0) {
+                child = right;
+                childIdx = order[right];
+            }
+            if (compareIndex(value, childIdx, keys) >= 0) {
+                break;
+            }
+            order[root] = childIdx;
+            root = child;
+        }
+        order[root] = value;
+    }
+
+    private static int compareIndex(int a, int b, double[] keys) {
+        int cmp = Double.compare(keys[a], keys[b]);
+        return (cmp != 0) ? cmp : Integer.compare(a, b);
     }
 
     private static double lerp(double a, double b, double t) {

@@ -1,0 +1,26 @@
+"Benchmark","Mode","Threads","Samples","Score","Score Error (99.9%)","Unit","Param: compression","Param: filterVariant"
+"dev.samhb.sketches.bench.BloomBenchmark.add","thrpt",1,10,71765963.698428,823006.365587,"ops/s",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.add:gc.alloc.rate","thrpt",1,10,1.083376,0.002905,"MB/sec",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.add:gc.alloc.rate.norm","thrpt",1,10,0.015839,0.000172,"B/op",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.add:gc.count","thrpt",1,10,0.000000,NaN,"counts",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain","thrpt",1,10,67752103.827470,256768.970767,"ops/s",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.alloc.rate","thrpt",1,10,1.083449,0.003123,"MB/sec",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.alloc.rate.norm","thrpt",1,10,0.016778,0.000095,"B/op",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.count","thrpt",1,10,0.000000,NaN,"counts",,BLOOM
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain","thrpt",1,10,66865590.113842,224871.814034,"ops/s",,COUNTING
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.alloc.rate","thrpt",1,10,1.212559,0.001064,"MB/sec",,COUNTING
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.alloc.rate.norm","thrpt",1,10,0.019025,0.000053,"B/op",,COUNTING
+"dev.samhb.sketches.bench.BloomBenchmark.mightContain:gc.count","thrpt",1,10,0.000000,NaN,"counts",,COUNTING
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,10,17713113.295419,195991.906411,"ops/s",50,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate","thrpt",1,10,4.459693,0.050207,"MB/sec",50,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate.norm","thrpt",1,10,0.264308,0.000008,"B/op",50,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.count","thrpt",1,10,2.000000,NaN,"counts",50,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.time","thrpt",1,10,2.000000,NaN,"ms",50,
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,10,15952586.127741,231823.667328,"ops/s",100,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate","thrpt",1,10,7.761740,0.111961,"MB/sec",100,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate.norm","thrpt",1,10,0.510687,0.000007,"B/op",100,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.count","thrpt",1,10,0.000000,NaN,"counts",100,
+"dev.samhb.sketches.bench.TDigestBenchmark.add","thrpt",1,10,14658656.799030,276715.298965,"ops/s",200,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate","thrpt",1,10,14.007553,0.264350,"MB/sec",200,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.alloc.rate.norm","thrpt",1,10,1.003524,0.000009,"B/op",200,
+"dev.samhb.sketches.bench.TDigestBenchmark.add:gc.count","thrpt",1,10,0.000000,NaN,"counts",200,

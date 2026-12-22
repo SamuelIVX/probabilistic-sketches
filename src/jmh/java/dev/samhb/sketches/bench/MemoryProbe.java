@@ -3,6 +3,8 @@ package dev.samhb.sketches.bench;
 import dev.samhb.sketches.cms.CmsDimensions;
 import dev.samhb.sketches.cms.CountMinSketch;
 import dev.samhb.sketches.core.LongCodec;
+import dev.samhb.sketches.cuckoo.BloomFilter;
+import dev.samhb.sketches.cuckoo.CountingBloomFilter;
 import dev.samhb.sketches.cuckoo.CuckooFilter;
 import dev.samhb.sketches.cuckoo.CuckooParams;
 import dev.samhb.sketches.hashing.Murmur3_128;
@@ -62,16 +64,22 @@ public final class MemoryProbe {
         HyperLogLog hllPacked14 = HyperLogLog.of(14, "PACKED", new Murmur3_128(0L));
         CuckooFilter cuckoo =
                 new CuckooFilter(Math.max(1L, items * 2L), new CuckooParams(12, 4), new Murmur3_128(11L), 1L);
+        BloomFilter bloom = new BloomFilter(items, 0.01, new Murmur3_128(11L));
+        CountingBloomFilter countingBloom =
+                new CountingBloomFilter(items, 0.01, new Murmur3_128(11L));
 
         Iterator<byte[]> uniformIt = new UniformStream(42L, 1L << 24).keys(items);
         for (int i = 0; i < items; i++) {
             byte[] key = uniformIt.next();
+            byte[] seq = LongCodec.toBytes(i);
             cardOracle.add(key);
             hllByte12.add(key);
             hllPacked12.add(key);
             hllByte14.add(key);
             hllPacked14.add(key);
-            cuckoo.add(LongCodec.toBytes(i));
+            cuckoo.add(seq);
+            bloom.add(seq);
+            countingBloom.add(seq);
         }
         long cardExact = retainedBytes(cardOracle);
         rows.add(row("hll", "p=12,BYTE", items, hllByte12.sizeInBytes(), retainedBytes(hllByte12), cardExact));
@@ -79,6 +87,8 @@ public final class MemoryProbe {
         rows.add(row("hll", "p=14,BYTE", items, hllByte14.sizeInBytes(), retainedBytes(hllByte14), cardExact));
         rows.add(row("hll", "p=14,PACKED", items, hllPacked14.sizeInBytes(), retainedBytes(hllPacked14), cardExact));
         rows.add(row("cuckoo", "f=12,b=4", items, cuckoo.sizeInBytes(), retainedBytes(cuckoo), cardExact));
+        rows.add(row("bloom", "fp=0.01", items, bloom.sizeInBytes(), retainedBytes(bloom), cardExact));
+        rows.add(row("counting_bloom", "fp=0.01", items, countingBloom.sizeInBytes(), retainedBytes(countingBloom), cardExact));
 
         // Frequency workload (Zipfian, matching CmsBenchmark)
         FrequencyOracle freqOracle = new FrequencyOracle();

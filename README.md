@@ -15,7 +15,7 @@ Every sketch in this repo trades a bounded amount of error for fixed, tiny memor
 - **HyperLogLog & HLL++** (`hll`): estimates distinct counts using `BYTE` or 6-bit `PACKED` registers, linear counting, and Heule (2013) bias correction. HLL++ adds a `SPARSE`-to-`PACKED` mode for small cardinalities and supports `merge()`.
 - **Count-Min Sketch & Conservative Update** (`cms`): estimates item frequencies on flat 1D `LONG` or `INT` counter arrays, plus a bounded indexed-heap `HeavyHitters` tracker and `merge()` with fail-closed overflow checks.
 - **t-digest** (`tdigest`): merging digest (`K0`/`K1`/`K2` scale functions) that keeps centroid resolution tight at the tails (`p99`, `p99.9`) while staying mergeable.
-- **Cuckoo Filter & Bloom Filter** (`cuckoo`): bucketed fingerprint table with deletion and deterministic rollback on eviction failure, paired with a standard `BloomFilter` baseline (`long[]` bitset + double hashing) to compare space, speed, and delete support.
+- **Cuckoo Filter, Bloom Filter & Counting Bloom Filter** (`cuckoo`): bucketed fingerprint table with deletion and deterministic rollback on eviction failure, paired with standard `BloomFilter` (`long[]` bitset) and `CountingBloomFilter` (`byte[]` counters, safe deletion, overflow-checked) baselines to compare space, speed, and delete support.
 - **Foundations** (`core`, `hashing`, `streams`, `oracle`): `Murmur3_128` and `XxHash64` (zero-allocation via `hash64`, `hashLong`, and `hash128(data, off, len, out)`; the 3-arg `hash128` allocates a `long[2]`), seeded uniform/Zipfian streams, and exact `HashSet`/`HashMap`/sorted-array oracles.
 
 ## Verified results
@@ -24,27 +24,31 @@ Measured on macOS (Apple Silicon, arm64), Temurin JDK 25, JMH 1.37 (`-wi 5 -i 5 
 
 ### Memory vs exact oracle (16,384 items)
 
-From [docs/results/memory.csv](docs/results/memory.csv) (includes Cuckoo/CMS retained workspace arrays in `sizeInBytes()`; `MergingDigest.sizeInBytes()` excludes its `boolean[] bufferUniform` array, reflected in the JOL retained column):
+From [docs/results/memory.csv](docs/results/memory.csv) (includes retained workspace arrays for Cuckoo, CMS, Bloom, Counting Bloom, and `MergingDigest`):
 
 - `HLL p=12, PACKED`: **3.1 KB** (3.2 KB retained) vs 1.44 MB exact (**0.21%**)
 - `HLL p=14, PACKED`: **12.3 KB** (12.4 KB retained) vs 1.44 MB exact (**0.85%**)
+- `Bloom` (`fp=0.01`): **19.6 KB** (19.7 KB retained, no delete) vs 1.44 MB exact (**1.36%**)
 - `CMS INT` (`ε=0.01, δ=0.01`): **10.3 KB** (10.5 KB retained) vs 339.8 KB exact (**3.02%**)
+- `Cuckoo` (`f=12, b=4`): **55.2 KB** (55.4 KB retained, incl. 6 KB workspace, supports delete) vs 1.44 MB exact (**3.83%**)
 - `CMS LONG` (`ε=0.01, δ=0.01`): **20.5 KB** (20.8 KB retained) vs 339.8 KB exact (**6.03%**)
-- `Cuckoo` (`f=12, b=4`): **55.2 KB** (55.4 KB retained, incl. 6 KB rollback/hash workspace) vs 1.44 MB exact (**3.83%**)
-- `t-digest` (`compression=50`): **5.1 KB** (5.5 KB retained) vs 131.1 KB exact (**3.86%**)
+- `Counting Bloom` (`fp=0.01`): **157.1 KB** (157.2 KB retained, supports delete — **2.85× larger than Cuckoo**) vs 1.44 MB exact (**10.90%**)
+- `t-digest` (`compression=50`): **17.0 KB** (17.3 KB retained, incl. `bufferUniform` + zero-alloc flush scratch) vs 131.1 KB exact (**12.96%**)
 
 ### Optimization progression (throughput)
 
 After the initial baseline (`results/jmh.csv`), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
 
-| Benchmark | Baseline (`jmh.csv`) | Final (`final-jmh.csv`) | Change | Alloc / op |
+| Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr15.csv`, `counting-bloom-jmh.csv`) | Change | Alloc / op |
 |---|---:|---:|---:|---:|
 | `CuckooBenchmark.add` (`0.9` load) | 4.83M ops/s | **13.42M ops/s** | **2.78×** | 0.18 B/op |
 | `CuckooBenchmark.add` (`0.5` load) | 32.32M ops/s | **42.30M ops/s** | **1.31×** | 0.08 B/op |
 | `CuckooBenchmark.mightContain` (`0.5` load) | 36.77M ops/s | **49.85M ops/s** | **1.36×** | 0.014 B/op |
 | `CuckooBenchmark.mightContain` (`0.9` load) | 35.56M ops/s | **44.17M ops/s** | **1.24×** | 0.019 B/op |
-| `BloomBenchmark.add` | — | **55.49M ops/s** | Baseline (no delete) | 0.020 B/op |
-| `BloomBenchmark.mightContain` | — | **58.10M ops/s** | Baseline (no delete) | 0.020 B/op |
+| `BloomBenchmark.add` | — | **71.77M ops/s** | Baseline (no delete) | 0.016 B/op |
+| `BloomBenchmark.mightContain` | — | **67.75M ops/s** | Baseline (no delete) | 0.017 B/op |
+| `CountingBloomBenchmark.add` | — | **51.64M ops/s** | Supports delete (batch=8,192) | 19.20 B/op |
+| `CountingBloomBenchmark.mightContain` | — | **67.57M ops/s** | Supports delete (2.85× Cuckoo RAM) | 0.012 B/op |
 | `CmsBenchmark.add` (`LONG, CONSERVATIVE`) | 25.33M ops/s | **39.72M ops/s** | **1.57×** | 0.047 B/op |
 | `CmsBenchmark.add` (`INT, CONSERVATIVE`) | 27.17M ops/s | **40.51M ops/s** | **1.49×** | 0.046 B/op |
 | `CmsBenchmark.add` (`INT, PLAIN`) | 52.51M ops/s | **71.39M ops/s** | **1.36×** | 0.026 B/op |
@@ -55,10 +59,12 @@ After the initial baseline (`results/jmh.csv`), we removed per-call allocations 
 | `HllBenchmark.add` (`PACKED, p=14`) | 93.42M ops/s | **124.71M ops/s** | **1.33×** | 0.015 B/op |
 | `HashBenchmark.hash64` (`MURMUR3`) | 140.14M ops/s | **197.91M ops/s** | **1.41×** | 0.009 B/op |
 | `HashBenchmark.hash64` (`XXHASH64`) | 233.07M ops/s | **287.30M ops/s** | **1.23×** | 0.006 B/op |
-| `TDigestBenchmark.add` (`compression=50`) | 11.64M ops/s | **14.34M ops/s** | **1.23×** (batch=65,536) | 54.5 B/op |
+| `TDigestBenchmark.add` (`compression=50`) | 11.64M ops/s | **17.71M ops/s** | **1.52×** (alloc: 54.5→0.26 B/op) | 0.264 B/op |
+| `TDigestBenchmark.add` (`compression=100`) | 10.87M ops/s | **15.95M ops/s** | **1.47×** (alloc: 60.2→0.51 B/op) | 0.511 B/op |
+| `TDigestBenchmark.add` (`compression=200`) | 10.16M ops/s | **14.66M ops/s** | **1.44×** (alloc: 62.4→1.00 B/op) | 1.004 B/op |
 | `ExactBaselineBenchmark.quantileAdd` | OOM (>3.2 GB) | **783.81M ops/s** | Fixed (batch=65,536) | 16.0 B/op |
 
-All HLL, CMS, Cuckoo, Bloom, and Hash benchmarks in [docs/results/final-jmh.csv](docs/results/final-jmh.csv) recorded **0 GC pauses** (`gc.count = 0`). Single-threaded `HarnessMain --trials 20 --max-n 10000` also dropped from over 5 minutes (cancelled) to under 10 seconds by caching deterministic exact-oracle builds and reusing a scratch `byte[8]` buffer.
+Latest targeted results are saved in [docs/results/after-pr15.csv](docs/results/after-pr15.csv), [docs/results/counting-bloom-jmh.csv](docs/results/counting-bloom-jmh.csv), and [docs/results/bloom.csv](docs/results/bloom.csv). Eliminating `MergingDigest.flush()` allocations (primitive `int[]` heapsort + reusable scratch buffers) cut t-digest allocation by **62×–206×** (the remaining `0.26–1.00 B/op` is only the per-batch `new MergingDigest(...)` setup) and dropped GC pauses from `48–50` to `0` (`compression=100/200`) and `2` (`compression=50`). Single-threaded `HarnessMain --trials 20 --max-n 10000` also dropped from over 5 minutes (cancelled) to under 10 seconds.
 
 ### Empirical error plots
 

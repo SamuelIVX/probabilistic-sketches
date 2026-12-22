@@ -11,7 +11,7 @@ import java.util.Set;
 
 /** CLI entry point running experimental sweeps single-threaded and writing {@code results/<sketch>.csv}. */
 public final class HarnessMain {
-    private static final Set<String> ALL_SWEEPS = Set.of("hll", "cms", "cuckoo", "tdigest");
+    private static final Set<String> ALL_SWEEPS = Set.of("hll", "cms", "cuckoo", "bloom", "tdigest");
 
     /** Parsed CLI configuration for {@link HarnessMain}. */
     public record Config(
@@ -69,8 +69,8 @@ public final class HarnessMain {
     /**
      * Parses positional {@code [outputDir] [baseSeed]} and optional named flags
      * ({@code --out}, {@code --seed}, {@code --trials}, {@code --max-n}, {@code --sweeps}).
-     * {@code --max-n} caps HLL, CMS, and t-digest workloads; Cuckoo retains its fixed table
-     * capacity ({@code 16_384}) and query count ({@code 50_000}).
+     * {@code --max-n} caps HLL, CMS, and t-digest workloads; Cuckoo and Bloom retain their fixed
+     * table capacity ({@code 16_384}) and query count ({@code 50_000}).
      *
      * @param args CLI arguments
      * @return validated {@link Config}
@@ -160,6 +160,17 @@ public final class HarnessMain {
             int trials =
                     config.maxTrials() == null ? CuckooSweep.DEFAULT_TRIALS : config.maxTrials();
             list.add(new CuckooSweep(seed, CuckooSweep.F_VALUES, 16_384L, 50_000L, trials));
+        }
+        if (config.sweeps().contains("bloom")) {
+            int trials =
+                    config.maxTrials() == null ? BloomSweep.DEFAULT_TRIALS : config.maxTrials();
+            list.add(
+                    new BloomSweep(
+                            seed,
+                            BloomSweep.FP_TARGETS,
+                            BloomSweep.DEFAULT_CAPACITY,
+                            BloomSweep.DEFAULT_QUERY_COUNT,
+                            trials));
         }
         if (config.sweeps().contains("tdigest")) {
             long n =
