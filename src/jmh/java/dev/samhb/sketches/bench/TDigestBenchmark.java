@@ -31,32 +31,47 @@ public class TDigestBenchmark {
     @Param({"50", "100", "200"})
     public double compression;
 
-    private MergingDigest digest;
-    private MergingDigest prebuiltDigest;
     private double[] values;
 
     @Setup(Level.Trial)
     public void initValues() {
         values = new double[SAMPLE_COUNT];
         Random rng = new Random(123L);
-        prebuiltDigest = new MergingDigest(compression);
         for (int i = 0; i < SAMPLE_COUNT; i++) {
-            double v = rng.nextGaussian();
-            values[i] = v;
-            prebuiltDigest.add(v);
+            values[i] = rng.nextGaussian();
         }
-        prebuiltDigest.quantile(0.50);
     }
 
-    @Setup(Level.Invocation)
-    public void resetDigest() {
-        digest = new MergingDigest(compression);
+    /** Invocation-scoped digest for ingestion benchmarks only. */
+    @State(Scope.Thread)
+    public static class AddState {
+        MergingDigest digest;
+
+        @Setup(Level.Invocation)
+        public void resetDigest(TDigestBenchmark bench) {
+            digest = new MergingDigest(bench.compression);
+        }
+    }
+
+    /** Trial-scoped prebuilt digest so {@link #queryOnly} never pays invocation-reset allocation. */
+    @State(Scope.Thread)
+    public static class QueryState {
+        MergingDigest prebuiltDigest;
+
+        @Setup(Level.Trial)
+        public void initDigest(TDigestBenchmark bench) {
+            prebuiltDigest = new MergingDigest(bench.compression);
+            for (int i = 0; i < SAMPLE_COUNT; i++) {
+                prebuiltDigest.add(bench.values[i]);
+            }
+            prebuiltDigest.quantile(0.50);
+        }
     }
 
     @Benchmark
     @OperationsPerInvocation(SAMPLE_COUNT)
-    public void add(Blackhole bh) {
-        MergingDigest d = digest;
+    public void add(AddState state, Blackhole bh) {
+        MergingDigest d = state.digest;
         double[] vals = values;
         for (int i = 0; i < SAMPLE_COUNT; i++) {
             d.add(vals[i]);
@@ -66,8 +81,8 @@ public class TDigestBenchmark {
 
     @Benchmark
     @OperationsPerInvocation(SAMPLE_COUNT)
-    public void addAndQuery(Blackhole bh) {
-        MergingDigest d = digest;
+    public void addAndQuery(AddState state, Blackhole bh) {
+        MergingDigest d = state.digest;
         double[] vals = values;
         for (int i = 0; i < SAMPLE_COUNT; i++) {
             d.add(vals[i]);
@@ -79,8 +94,8 @@ public class TDigestBenchmark {
     }
 
     @Benchmark
-    public void queryOnly(Blackhole bh) {
-        MergingDigest d = prebuiltDigest;
+    public void queryOnly(QueryState state, Blackhole bh) {
+        MergingDigest d = state.prebuiltDigest;
         bh.consume(d.quantile(0.50));
         bh.consume(d.quantile(0.90));
         bh.consume(d.quantile(0.99));
