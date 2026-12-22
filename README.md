@@ -13,10 +13,10 @@ Counting unique users, tracking heavy hitters, computing tail latency, and check
 Every sketch in this repo trades a bounded amount of error for fixed, tiny memory, and every claim is verified empirically against exact ground truth:
 
 - **HyperLogLog & HLL++** (`hll`): estimates distinct counts using `BYTE` or 6-bit `PACKED` registers, linear counting, and Heule (2013) bias correction. HLL++ adds a `SPARSE`-to-`PACKED` storage mode (same `p`-bit register index, not the paper's 25-bit sparse encoding) for small cardinalities and enforces hash-identity compatibility on `merge()`.
-- **Count-Min Sketch & Conservative Update** (`cms`): estimates item frequencies on flat 1D `LONG` or `INT` counter arrays with fail-closed overflow checks on both `add()` and `merge()`, plus a bounded indexed-heap `HeavyHitters` tracker for heuristic candidate top-K (cleared on `merge()` so stale counts are never exposed). Note that conservative update is nonlinear: merging sums counters element-wise (preserving the no-undercount upper bound, not single-pass conservative equality).
-- **t-digest** (`tdigest`): merging digest (`K0`/`K1`/`K2` scale functions) that keeps centroid resolution tight at the tails (`p99`, `p99.9`) while staying mergeable. Self-merge doubles weight to match CMS multiset semantics.
-- **Cuckoo Filter, Bloom Filter & Counting Bloom Filter** (`cuckoo`): bucketed fingerprint table with **known-present, multiset** deletion and deterministic rollback on eviction failure, paired with standard `BloomFilter` (`long[]` bitset, `long` bit indexing up to `Integer.MAX_VALUE` words) and `CountingBloomFilter` (`byte[]` counters, safe deletion, overflow-checked) baselines to compare space, speed, and delete support. Both Bloom variants enforce hash-identity compatibility on `merge()`.
-- **Foundations** (`core`, `hashing`, `streams`, `oracle`): `Murmur3_128` and `XxHash64` (zero-allocation via `hash64`, `hashLong`, and `hash128(data, off, len, out)`; immutable `HashIdentity` for safe merges), seeded uniform/Zipfian streams, and exact `HashSet`/`HashMap`/sorted-array oracles.
+- **Count-Min Sketch, Conservative Update & Space-Saving** (`cms`): estimates item frequencies on flat 1D `LONG` or `INT` counter arrays with fail-closed overflow checks on both `add()` and `merge()`, a bounded indexed-heap `HeavyHitters` tracker for heuristic candidate top-K (cleared on `merge()` so stale counts are never exposed), and `SpaceSaving` (Metwally et al. 2005) with formal `[count - error, count]` interval bounds and guaranteed recall for keys with frequency `> N/k`. Note that conservative update is nonlinear: merging sums counters element-wise (preserving the no-undercount upper bound, not single-pass conservative equality).
+- **t-digest** (`tdigest`): merging digest (`K0`/`K1`/`K2` scale functions) that keeps centroid resolution tight at the tails (`p99`, `p99.9`) while staying mergeable. Self-merge doubles weight to match CMS multiset semantics; mismatched `ScaleFunction` or `compression` fails closed (empty-source merges remain a no-op).
+- **Cuckoo Filter, Bloom Filter & Counting Bloom Filter** (`cuckoo`): bucketed fingerprint table with **known-present, multiset** deletion and deterministic rollback on eviction failure, paired with standard `BloomFilter` (`long[]` bitset, `long` bit indexing up to `Integer.MAX_VALUE` words, bounded `maxHashCount`) and `CountingBloomFilter` (`byte[]` counters, single-pass `O(k)` optimistic updates with rollback, safe deletion) baselines to compare space, speed, and delete support. Both Bloom variants enforce hash-identity compatibility on `merge()`.
+- **Foundations, Serialization & Demo** (`core`, `hashing`, `streams`, `oracle`, `demo`): `Murmur3_128` and `XxHash64` (zero-allocation via `hash64`, `hashLong`, and `hash128(data, off, len, out)`; immutable `HashIdentity` for safe merges), `SketchIO` (`PSK1` v1 binary serialization with `64 MiB` restore cap and subclass guards), `PartitionedDemo` (4-worker thread-confined aggregation via `SketchIO` vs exact oracles), seeded uniform/Zipfian streams, and exact `HashSet`/`HashMap`/sorted-array oracles.
 
 > **Concurrency contract:** All sketches and filters are **single-threaded** (reusable scratch buffers, mutable registers/tables, and RNG state). `MergingDigest.quantile()`, `cdf()`, and `merge(other)` may flush and mutate internal state (including the source digest on `merge`). Confine each instance to one thread and merge per-worker sketches when aggregating in parallel.
 
@@ -41,7 +41,7 @@ From [docs/results/memory.csv](docs/results/memory.csv) (includes retained works
 
 After the initial baseline ([docs/results/jmh.csv](docs/results/jmh.csv)), we removed per-call allocations in hot loops (`hash128(..., out)`, `hashLong` via `Long.reverseBytes`, reusable Cuckoo rollback buffers, reusable CMS scratch columns), flattened CMS to 1D arrays, dropped redundant `Math.addExact` after the `INT` overflow pre-check, batched the quantile JMH benchmarks at 65,536 samples, and added a `BloomFilter` baseline:
 
-| Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr15.csv`, `after-pr16.csv`, `counting-bloom-opt.csv`) | Change | Alloc / op |
+| Benchmark | Baseline (`jmh.csv`) | Latest (`final-jmh.csv`, `after-pr16.csv`, `counting-bloom-opt.csv`, `tdigest-p03.csv`) | Change | Alloc / op |
 |---|---:|---:|---:|---:|
 | `CuckooBenchmark.add` (`0.9` load) | 4.83M ops/s | **13.42M ops/s** | **2.78×** | 0.18 B/op |
 | `CuckooBenchmark.add` (`0.5` load) | 32.32M ops/s | **42.30M ops/s** | **1.31×** | 0.08 B/op |
@@ -61,9 +61,11 @@ After the initial baseline ([docs/results/jmh.csv](docs/results/jmh.csv)), we re
 | `HllBenchmark.add` (`PACKED, p=14`) | 93.42M ops/s | **124.71M ops/s** | **1.33×** | 0.015 B/op |
 | `HashBenchmark.hash64` (`MURMUR3`) | 140.14M ops/s | **197.91M ops/s** | **1.41×** | 0.009 B/op |
 | `HashBenchmark.hash64` (`XXHASH64`) | 233.07M ops/s | **287.30M ops/s** | **1.23×** | 0.006 B/op |
-| `TDigestBenchmark.add` (`compression=50`) | 11.64M ops/s | **17.71M ops/s** | **1.52×** (alloc: 54.5→0.26 B/op) | 0.264 B/op |
-| `TDigestBenchmark.add` (`compression=100`) | 10.87M ops/s | **15.95M ops/s** | **1.47×** (alloc: 60.2→0.51 B/op) | 0.511 B/op |
-| `TDigestBenchmark.add` (`compression=200`) | 10.16M ops/s | **14.66M ops/s** | **1.44×** (alloc: 62.4→1.00 B/op) | 1.004 B/op |
+| `TDigestBenchmark.add` (`compression=50`) | 11.64M ops/s | **17.06M ops/s** | **1.47×** (alloc: 54.5→0.26 B/op) | 0.264 B/op |
+| `TDigestBenchmark.add` (`compression=100`) | 10.87M ops/s | **15.20M ops/s** | **1.40×** (alloc: 60.2→0.51 B/op) | 0.511 B/op |
+| `TDigestBenchmark.add` (`compression=200`) | 10.16M ops/s | **13.96M ops/s** | **1.37×** (alloc: 62.4→1.00 B/op) | 1.004 B/op |
+| `TDigestBenchmark.addAndQuery` (`c=50/100/200`) | — | **16.91M / 15.09M / 13.78M ops/s** | Ingest + flush + 4 quantiles | 0.264–1.004 B/op |
+| `TDigestBenchmark.queryOnly` (`c=50/100/200`) | — | **29.36M / 13.76M / 5.70M ops/s** | 4 quantiles (0 GC pauses) | 0.0002–0.0012 B/op |
 | `ExactBaselineBenchmark.quantileAdd` | OOM (>3.2 GB) | **783.81M ops/s** | Fixed (batch=65,536) | 16.0 B/op |
 
 ### Empirical error plots
