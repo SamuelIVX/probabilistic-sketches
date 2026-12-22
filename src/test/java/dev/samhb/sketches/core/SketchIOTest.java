@@ -125,5 +125,65 @@ class SketchIOTest {
         assertThrows(
                 EOFException.class,
                 () -> SketchIO.readHll(new ByteArrayInputStream(truncated), hasher));
+
+        // HLL register rank above 65 - p rejected in both factory and SketchIO
+        int[] badRegs = new int[1 << 4];
+        badRegs[0] = 63;
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> HyperLogLog.fromRegisters(4, HyperLogLog.Backend.BYTE, hasher, badRegs));
+
+        // Bloom dimension mismatch rejected BEFORE allocating huge word array
+        BloomFilter oneWord = new BloomFilter(64, 0.1, hasher);
+        ByteArrayOutputStream bOut = new ByteArrayOutputStream();
+        SketchIO.writeBloom(oneWord, bOut);
+        byte[] bloomBytes = bOut.toByteArray();
+        int numWordsOffset =
+                bloomBytes.length - (oneWord.copyWords().length * Long.BYTES) - Integer.BYTES;
+        bloomBytes[numWordsOffset] = 0x7F;
+        bloomBytes[numWordsOffset + 1] = (byte) 0xFF;
+        bloomBytes[numWordsOffset + 2] = (byte) 0xFF;
+        bloomBytes[numWordsOffset + 3] = (byte) 0xFF;
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SketchIO.readBloom(new ByteArrayInputStream(bloomBytes), hasher));
+
+        // MergingDigest inconsistent totalWeight / unsorted means / uniformCollapsed rejected
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        MergingDigest.fromCentroids(
+                                50.0,
+                                ScaleFunction.K1,
+                                0.0,
+                                10.0,
+                                100.0,
+                                false,
+                                new double[] {0.0, 10.0},
+                                new double[] {1.0, 1.0}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        MergingDigest.fromCentroids(
+                                50.0,
+                                ScaleFunction.K1,
+                                0.0,
+                                10.0,
+                                2.0,
+                                false,
+                                new double[] {10.0, 0.0},
+                                new double[] {1.0, 1.0}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        MergingDigest.fromCentroids(
+                                50.0,
+                                ScaleFunction.K1,
+                                0.0,
+                                10.0,
+                                2.0,
+                                true,
+                                new double[] {0.0, 10.0},
+                                new double[] {1.0, 1.0}));
     }
 }

@@ -294,6 +294,32 @@ public final class MergingDigest implements TDigest {
         if (!Double.isFinite(min) || !Double.isFinite(max) || min > max) {
             throw new IllegalArgumentException("invalid min/max: min=" + min + ", max=" + max);
         }
+        double weightSum = 0.0;
+        double prevMean = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < means.length; i++) {
+            double m = means[i];
+            double w = weights[i];
+            if (!Double.isFinite(m) || m < min || m > max) {
+                throw new IllegalArgumentException(
+                        "centroid mean out of [" + min + ", " + max + "] at " + i + ": " + m);
+            }
+            if (m < prevMean) {
+                throw new IllegalArgumentException("centroid means must be sorted non-decreasing at " + i);
+            }
+            if (!Double.isFinite(w) || w <= 0.0) {
+                throw new IllegalArgumentException("centroid weight must be finite and > 0 at " + i + ": " + w);
+            }
+            prevMean = m;
+            weightSum += w;
+        }
+        double tol = Math.max(1e-9, Math.abs(totalWeight) * 1e-9);
+        if (!Double.isFinite(weightSum) || Math.abs(weightSum - totalWeight) > tol) {
+            throw new IllegalArgumentException(
+                    "centroid weight sum mismatch: sum=" + weightSum + ", totalWeight=" + totalWeight);
+        }
+        if (uniformCollapsed && (means.length != 1 || min != max || means[0] != min)) {
+            throw new IllegalArgumentException("inconsistent uniformCollapsed metadata");
+        }
         digest.min = min;
         digest.max = max;
         digest.totalWeight = totalWeight;

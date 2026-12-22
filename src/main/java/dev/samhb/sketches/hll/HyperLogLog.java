@@ -235,7 +235,8 @@ public class HyperLogLog implements CardinalitySketch {
      * @param p precision in {@code [4, 18]}
      * @param backend target register storage backend
      * @param hasher non-null hasher matching the snapshot's hash identity
-     * @param registers register values of length {@code 2^p}, each in {@code [0, 63]}
+     * @param registers register values of length {@code 2^p}, each in {@code [0, 65 - p]} ({@code 0}
+     *     is valid for empty registers)
      * @return reconstructed {@link HyperLogLog}
      */
     public static HyperLogLog fromRegisters(
@@ -246,10 +247,12 @@ public class HyperLogLog implements CardinalitySketch {
             throw new IllegalArgumentException(
                     "register length mismatch: expected " + hll.m + ", got " + registers.length);
         }
+        int maxRank = 65 - p;
         for (int j = 0; j < hll.m; j++) {
             int r = registers[j];
-            if (r < 0 || r > 63) {
-                throw new IllegalArgumentException("register value out of [0, 63] at " + j + ": " + r);
+            if (r < 0 || r > maxRank) {
+                throw new IllegalArgumentException(
+                        "register value out of [0, " + maxRank + "] at " + j + ": " + r);
             }
             if (r != 0) {
                 hll.setRegister(j, r);

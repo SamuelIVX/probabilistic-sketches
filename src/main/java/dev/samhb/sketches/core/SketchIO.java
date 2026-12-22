@@ -68,9 +68,15 @@ public final class SketchIO {
             throw new IllegalArgumentException("invalid HLL backend ordinal: " + backendOrdinal);
         }
         int m = 1 << p;
+        int maxRank = 65 - p;
         int[] regs = new int[m];
         for (int j = 0; j < m; j++) {
-            regs[j] = dis.readUnsignedByte();
+            int r = dis.readUnsignedByte();
+            if (r > maxRank) {
+                throw new IllegalArgumentException(
+                        "HLL register rank out of [0, " + maxRank + "] at " + j + ": " + r);
+            }
+            regs[j] = r;
         }
         return HyperLogLog.fromRegisters(p, backends[backendOrdinal], hasher, regs);
     }
@@ -194,8 +200,18 @@ public final class SketchIO {
         long bitCount = dis.readLong();
         int hashCount = dis.readInt();
         int numWords = dis.readInt();
+        if (hashCount < 1) {
+            throw new IllegalArgumentException("invalid Bloom hashCount: " + hashCount);
+        }
         if (numWords <= 0 || numWords > MAX_WORDS) {
             throw new IllegalArgumentException("invalid Bloom word count: " + numWords);
+        }
+        if (bitCount != (long) numWords * Long.SIZE) {
+            throw new IllegalArgumentException(
+                    "Bloom bitCount mismatch: expected "
+                            + ((long) numWords * Long.SIZE)
+                            + ", got "
+                            + bitCount);
         }
         long[] words = new long[numWords];
         for (int i = 0; i < numWords; i++) {
