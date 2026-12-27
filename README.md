@@ -20,6 +20,13 @@ Every sketch in this repo trades a bounded amount of error for fixed, tiny memor
 
 Measured on macOS (Apple Silicon, arm64), Temurin JDK 25, JMH 1.37 (`-wi 5 -i 5 -f 2 -prof gc`), and JOL 0.17.
 
+### Explore retained memory offline
+
+Run `python3 analysis/explorer.py` from the repository root and open the printed
+file URL. Select a task and configuration to compare retained bytes with the exact
+baseline. The CSV's `ratio_vs_exact` column uses the smaller payload measurement.
+Run `python3 -m unittest discover -s analysis` to check the explorer.
+
 ### Memory vs exact oracle (16,384 items)
 
 From [docs/results/memory.csv](docs/results/memory.csv) (includes retained workspace arrays for Cuckoo, CMS, Bloom, Counting Bloom, and `MergingDigest`):
