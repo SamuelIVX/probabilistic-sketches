@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sketch memory explorer</title>
+<style>
+body {{margin: auto; max-width: 42rem; padding: 5vh 5vw; background: #eff5fc; color: #133354; font: 1rem/1.5 system-ui}}
+h1 {{font: bold clamp(2rem,7vw,4rem)/1.05 'Avenir Next', sans-serif; letter-spacing: -.045em; margin: .25em 0 .6em}}
+label, footer {{display:block; font-size: .9rem}}
+select {{font: inherit; width:100%; padding:.7em; color: inherit; background:white; border:1px solid; border-radius:.4em; margin:.35em 0}}
+select:focus-visible {{outline: 3px solid #1760bc; outline-offset:3px}}
+section {{background:white; padding:clamp(1rem,4vw,2rem); border-radius:.6rem; margin:1rem 0}}
+h2 {{font: bold clamp(2rem,9vw,4rem)/1.1 Menlo,monospace; color:#006961; margin:0; overflow-wrap:anywhere}}
+p {{display:flex; flex-wrap:wrap; justify-content:space-between; gap:.4em; margin:1.5rem 0 .3rem}}
+b, strong {{font-family:Menlo, monospace}}
+.rail {{background:#eff5fc}}
+.rail div {{height:1.3rem; background:#006961}}
+.rail .exact {{background:#133354}}
+.rail::after {{content:""; display:block; height:.4rem; background:repeating-linear-gradient(90deg,#133354 0 1px,transparent 1px 10%)}}
+</style>
+<main>
+<strong>{items:,} items · Java Object Layout</strong>
+<h1>Memory per sketch</h1>
+<label for="choice">Task and configuration</label>
+<select id="choice">{groups}</select>
+<div aria-live="polite" aria-atomic="true">{panels}</div>
+<footer>Bars compare retained bytes on a linear scale. Payload excludes object overhead.
+The exact baseline depends on the task. These measurements describe one input size and do
+not predict speed or accuracy.<p>docs/results/memory.csv · Apple Silicon · Temurin 25 · JOL 0.17</p></footer>
+</main>
+<script>
+const choice = document.querySelector('select');
+const panels = document.querySelectorAll('section');
+function show() {{
+  panels.forEach((panel, index) => panel.hidden = index !== Number(choice.value));
+}}
+choice.addEventListener('change', show);
+window.addEventListener('pageshow', show);
+show();
+</script>
+</html>
