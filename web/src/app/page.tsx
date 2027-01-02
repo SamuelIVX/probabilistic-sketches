@@ -141,6 +141,10 @@ function formatSpaceRatio(ratio: number): string {
   return `${(1 / ratio).toFixed(1)}× larger`;
 }
 
+function formatBound(value: number): string {
+  return value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+}
+
 function formatKeyShort(hex: string): string {
   if (hex.length <= 16) return `0x${hex}`;
   return `0x${hex.slice(0, 6)}…${hex.slice(-6)}`;
@@ -609,7 +613,7 @@ export default function Dashboard() {
       count++;
     }
 
-    const bound = Number((epsilon * streamCount).toFixed(2));
+    const bound = epsilon * streamCount;
     const bucketCount = 12;
     const keys = Array.from(exact.entries());
     const bucketSize = Math.max(1, Math.ceil(keys.length / bucketCount));
@@ -1204,7 +1208,9 @@ export default function Dashboard() {
               value={totalIngested.toLocaleString()}
               detail={
                 runMeta
-                  ? `${runMeta.streamType} stream · seed ${runMeta.streamSeed}`
+                  ? isFilter
+                    ? `unique generated keys · seed ${runMeta.streamSeed}`
+                    : `${runMeta.streamType} stream · seed ${runMeta.streamSeed}`
                   : "No run yet"
               }
             />
@@ -1237,18 +1243,22 @@ export default function Dashboard() {
                   : measuredError.toLocaleString()
               }
               detail={
-                isFilter
-                  ? `target ${(predictedError).toFixed(3)}% · 2,000 probes`
-                  : isTdigest
-                    ? `worst across p1–p99.9`
-                    : isHll
-                      ? `est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""}`
-                      : `bound ε·N = ${predictedError.toFixed(0)} · ${measuredError <= predictedError ? "within bound" : "above bound"}`
+                !runMeta
+                  ? "No run yet"
+                  : isFilter
+                    ? `target ${predictedError.toFixed(3)}% · 2,000 probes`
+                    : isTdigest
+                      ? `worst across p1–p99.9`
+                      : isHll
+                        ? `est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""}`
+                        : `bound ε·N = ${formatBound(predictedError)} · ${measuredError <= predictedError ? "within bound" : "above bound"}`
               }
               tone={
-                !isTdigest && predictedError > 0 && measuredError <= predictedError
-                  ? "bound"
-                  : "accent"
+                !runMeta
+                  ? "default"
+                  : !isTdigest && predictedError > 0 && measuredError <= predictedError
+                    ? "bound"
+                    : "accent"
               }
             />
           </section>
@@ -1447,11 +1457,12 @@ export default function Dashboard() {
                               e.dataKey === "bound" ? "ε·N bound" : "Max over-count"
                             }
                             note={(payload) => {
+                              if (!runMeta) return null;
                               const over = Number(payload.find((p) => p.dataKey === "overCount")?.value ?? 0);
                               const b = Number(payload.find((p) => p.dataKey === "bound")?.value ?? 0);
                               return over <= b
-                                ? `Within ε·N bound (margin: ${(b - over).toFixed(0)})`
-                                : `Exceeded ε·N by ${(over - b).toFixed(0)} (prob ≤ δ)`;
+                                ? `Within ε·N bound (margin: ${formatBound(b - over)})`
+                                : `Exceeded ε·N by ${formatBound(over - b)} (prob ≤ δ)`;
                             }}
                           />
                         }
