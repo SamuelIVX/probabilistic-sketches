@@ -21,6 +21,15 @@ export const metadata: Metadata = {
     "Interactive dashboard for Count-Min Sketch, HyperLogLog/HLL++, t-digest, Bloom, Counting Bloom, and Cuckoo filters with PSK1 snapshots",
 };
 
+const themeInitScript = `(() => {
+  try {
+    var stored = localStorage.getItem("sketch-theme");
+    var isDark = stored === "dark" || ((stored === null || stored === "system") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.classList.add(isDark ? "dark" : "light");
+  } catch (e) {}
+})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
@@ -28,6 +37,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${ibmPlexSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-full flex flex-col bg-background text-foreground font-sans">
         <ThemeProvider defaultTheme="system" storageKey="sketch-theme">
           {children}
