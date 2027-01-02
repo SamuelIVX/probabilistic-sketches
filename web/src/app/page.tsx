@@ -20,15 +20,27 @@ import {
   LineChart,
   Line,
 } from "recharts";
-import { Zap, Play } from "lucide-react";
+import { Zap, Play, Download, Upload } from "lucide-react";
+import { BloomFilter } from "@/lib/bloom-filter";
 import { CmsBackend, CountMinSketch } from "@/lib/count-min-sketch";
 import { CmsDimensions } from "@/lib/cms-dimensions";
+import { CountingBloomFilter } from "@/lib/counting-bloom-filter";
+import { CuckooFilter, CuckooParams } from "@/lib/cuckoo-filter";
 import { HllPlusPlus } from "@/lib/hll-plus-plus";
 import { HyperLogLog } from "@/lib/hyperloglog";
 import { MergingDigest } from "@/lib/merging-digest";
 import { Murmur3_128 } from "@/lib/murmur3-128";
 import { QuantileOracle } from "@/lib/quantile-oracle";
 import { SCALE_FUNCTIONS } from "@/lib/scale-function";
+import {
+  decodeBase64,
+  detectPsk1Kind,
+  encodeBase64,
+  JsonSketchExport,
+  MAX_SNAPSHOT_BYTES,
+  SketchIO,
+  SketchKind,
+} from "@/lib/sketch-io";
 import { SequentialStream, SplittableRandom, UniformStream, ZipfianStream } from "@/lib/streams";
 
 const sketches = [
@@ -36,11 +48,15 @@ const sketches = [
   { value: "hll", label: "HyperLogLog" },
   { value: "hllpp", label: "HyperLogLog++" },
   { value: "tdigest", label: "t-digest" },
+  { value: "bloom", label: "Bloom Filter" },
+  { value: "cbf", label: "Counting Bloom Filter" },
+  { value: "cuckoo", label: "Cuckoo Filter" },
 ] as const;
 
 type SketchValue = (typeof sketches)[number]["value"];
 type HllBackendChoice = "BYTE" | "PACKED" | "SPARSE";
 type ScaleChoice = "K0" | "K1" | "K2";
+type BucketChoice = "2" | "4" | "8";
 
 type StreamSourceType = "uniform" | "zipfian" | "sequential";
 
@@ -53,12 +69,15 @@ export default function Dashboard() {
   const [hllBackend, setHllBackend] = React.useState<HllBackendChoice>("PACKED");
   const [tdCompression, setTdCompression] = React.useState(100);
   const [tdScale, setTdScale] = React.useState<ScaleChoice>("K1");
+  const [fpRate, setFpRate] = React.useState(0.01);
+  const [cuckooBucketSize, setCuckooBucketSize] = React.useState<BucketChoice>("4");
   const [streamCount, setStreamCount] = React.useState(10000);
   const [streamType, setStreamType] = React.useState<StreamSourceType>("uniform");
   const [streamSeed, setStreamSeed] = React.useState(42);
 
   const isHll = sketchType === "hll" || sketchType === "hllpp";
   const isTdigest = sketchType === "tdigest";
+  const isFilter = sketchType === "bloom" || sketchType === "cbf" || sketchType === "cuckoo";
   const hllM = 1 << hllPrecision;
   const hllStdErr = 1.04 / Math.sqrt(hllM);
 
@@ -73,6 +92,13 @@ export default function Dashboard() {
 
   // Sketch instance + exact oracle + stream data
   const [sketch, setSketch] = React.useState<CountMinSketch | null>(null);
+  const [lastHll, setLastHll] = React.useState<HyperLogLog | null>(null);
+  const [lastDigest, setLastDigest] = React.useState<MergingDigest | null>(null);
+  const [lastBloom, setLastBloom] = React.useState<BloomFilter | null>(null);
+  const [ioMessage, setIoMessage] = React.useState<string | null>(null);
+  const [ioError, setIoError] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
   const [hllEstimate, setHllEstimate] = React.useState(0);
   const [hllSparse, setHllSparse] = React.useState(false);
   const [hllSeries, setHllSeries] = React.useState<
@@ -82,6 +108,10 @@ export default function Dashboard() {
   const [tdSeries, setTdSeries] = React.useState<Array<{ q: string; rankErrPct: number }>>([]);
   const [tdCentroids, setTdCentroids] = React.useState<Array<{ mean: string; weight: number }>>([]);
   const [tdCentroidCount, setTdCentroidCount] = React.useState(0);
+  const [filterSeries, setFilterSeries] = React.useState<
+    Array<{ metric: string; pct: number }>
+  >([]);
+  const [filterDetail, setFilterDetail] = React.useState("");
   const [distinctCount, setDistinctCount] = React.useState(0);
   const [totalIngested, setTotalIngested] = React.useState(0);
 
@@ -122,10 +152,34 @@ export default function Dashboard() {
     };
   }, [sketch]);
 
+  const clearResults = () => {
+    setSketch(null);
+    setLastHll(null);
+    setLastDigest(null);
+    setLastBloom(null);
+    setHllEstimate(0);
+    setHllSparse(false);
+    setHllSeries([]);
+    setHllHist([]);
+    setTdSeries([]);
+    setTdCentroids([]);
+    setTdCentroidCount(0);
+    setFilterSeries([]);
+    setFilterDetail("");
+    setDistinctCount(0);
+    setTotalIngested(0);
+    setMeasuredError(0);
+    setPredictedError(0);
+    setSketchBytes(BigInt(0));
+    setExactBytes(BigInt(0));
+  };
+
   const MAX_ITEMS = 1_000_000;
 
   const handleRun = () => {
     setRunError(null);
+    setIoError(null);
+    setIoMessage(null);
     if (!Number.isSafeInteger(streamSeed)) {
       setRunError("Seed must be a safe integer.");
       return;
@@ -134,8 +188,115 @@ export default function Dashboard() {
       setRunError(`Items (N) must be an integer between 0 and ${MAX_ITEMS.toLocaleString()}.`);
       return;
     }
-
     const hasher = new Murmur3_128(BigInt(streamSeed));
+
+    if (isFilter) {
+      if (streamCount === 0) {
+        clearResults();
+        setRunError("Filters require at least 1 item (N >= 1).");
+        return;
+      }
+      setSketch(null);
+      setLastHll(null);
+      setLastDigest(null);
+      const inserted = streamCount;
+      const probeCount = 2000;
+      const seen = new Set<string>();
+      const encoder = new TextEncoder();
+
+      if (sketchType === "bloom") {
+        const bf = new BloomFilter(inserted, fpRate, hasher);
+        for (let i = 0; i < inserted; i++) {
+          const k = encoder.encode(`in-${streamSeed}-${i}`);
+          bf.add(k);
+          seen.add(`in-${streamSeed}-${i}`);
+        }
+        let fp = 0;
+        for (let i = 0; i < probeCount; i++) {
+          if (bf.mightContain(encoder.encode(`out-${streamSeed}-${i}`))) fp++;
+        }
+        const empPct = Number(((fp / probeCount) * 100).toFixed(3));
+        const targetPct = Number((fpRate * 100).toFixed(3));
+        setLastBloom(bf);
+        setFilterSeries([
+          { metric: "Empirical FP %", pct: empPct },
+          { metric: "Target FP %", pct: targetPct },
+        ]);
+        setFilterDetail(`${bf.bitCount().toString()} bits · k = ${bf.hashCount()} hashes`);
+        setMeasuredError(empPct);
+        setPredictedError(targetPct);
+        setDistinctCount(seen.size);
+        setTotalIngested(inserted);
+        setSketchBytes(bf.sizeInBytes());
+        setExactBytes(BigInt(seen.size) * BigInt(16));
+        return;
+      }
+
+      if (sketchType === "cbf") {
+        const cbf = new CountingBloomFilter(inserted, fpRate, hasher);
+        for (let i = 0; i < inserted; i++) {
+          const k = encoder.encode(`in-${streamSeed}-${i}`);
+          cbf.add(k);
+          seen.add(`in-${streamSeed}-${i}`);
+        }
+        let fp = 0;
+        for (let i = 0; i < probeCount; i++) {
+          if (cbf.mightContain(encoder.encode(`out-${streamSeed}-${i}`))) fp++;
+        }
+        const empPct = Number(((fp / probeCount) * 100).toFixed(3));
+        const targetPct = Number((fpRate * 100).toFixed(3));
+        setLastBloom(null);
+        setFilterSeries([
+          { metric: "Empirical FP %", pct: empPct },
+          { metric: "Target FP %", pct: targetPct },
+        ]);
+        setFilterDetail(`${cbf.slotCount().toLocaleString()} 4-bit slots · k = ${cbf.hashCount()} hashes`);
+        setMeasuredError(empPct);
+        setPredictedError(targetPct);
+        setDistinctCount(seen.size);
+        setTotalIngested(inserted);
+        setSketchBytes(cbf.sizeInBytes());
+        setExactBytes(BigInt(seen.size) * BigInt(16));
+        return;
+      }
+
+      const bucketSize = Number(cuckooBucketSize);
+      const cp = CuckooParams.forFalsePositiveRate(fpRate, bucketSize);
+      const cap = Math.max(inserted * 2, 64);
+      const cf = new CuckooFilter(cap, cp, hasher, BigInt(streamSeed));
+      let added = 0;
+      for (let i = 0; i < inserted; i++) {
+        try {
+          const k = encoder.encode(`in-${streamSeed}-${i}`);
+          cf.add(k);
+          seen.add(`in-${streamSeed}-${i}`);
+          added++;
+        } catch {
+          break;
+        }
+      }
+      let fp = 0;
+      for (let i = 0; i < probeCount; i++) {
+        if (cf.mightContain(encoder.encode(`out-${streamSeed}-${i}`))) fp++;
+      }
+      const empPct = Number(((fp / probeCount) * 100).toFixed(3));
+      const targetPct = Number((fpRate * 100).toFixed(3));
+      setLastBloom(null);
+      setFilterSeries([
+        { metric: "Empirical FP %", pct: empPct },
+        { metric: "Target FP %", pct: targetPct },
+      ]);
+      setFilterDetail(
+        `f = ${cp.fingerprintBits}-bit · ${cf.bucketCount().toLocaleString()} buckets × ${bucketSize} · load ${(cf.loadFactor() * 100).toFixed(1)}%`,
+      );
+      setMeasuredError(empPct);
+      setPredictedError(targetPct);
+      setDistinctCount(seen.size);
+      setTotalIngested(added);
+      setSketchBytes(cf.sizeInBytes());
+      setExactBytes(BigInt(seen.size) * BigInt(16));
+      return;
+    }
 
     if (isTdigest) {
       if (streamCount === 0) {
@@ -157,6 +318,8 @@ export default function Dashboard() {
       const oracle = new QuantileOracle();
       const rng = new SplittableRandom(streamSeed);
       setSketch(null);
+      setLastHll(null);
+      setLastBloom(null);
 
       for (let i = 0; i < streamCount; i++) {
         let v: number;
@@ -187,6 +350,7 @@ export default function Dashboard() {
         weight: Number(c.weight.toFixed(1)),
       }));
 
+      setLastDigest(digest);
       setTdSeries(series);
       setTdCentroids(cents);
       setTdCentroidCount(digest.centroidCount());
@@ -217,6 +381,9 @@ export default function Dashboard() {
           ? HllPlusPlus.of(hllPrecision, effectiveBackend, hasher)
           : HyperLogLog.of(hllPrecision, effectiveBackend, hasher);
       setSketch(null);
+      setLastDigest(null);
+      setLastBloom(null);
+      setLastHll(hll);
 
       const seen = new Set<string>();
       const checkpoints = Math.max(1, Math.floor(streamCount / 10));
@@ -268,6 +435,9 @@ export default function Dashboard() {
     // Build a fresh CMS sketch
     const newSketch = new CountMinSketch(dims, hasher, topK, CmsBackend.LONG);
     setSketch(newSketch);
+    setLastHll(null);
+    setLastDigest(null);
+    setLastBloom(null);
 
     const exact = new Map<string, number>();
     let count = 0;
@@ -297,6 +467,148 @@ export default function Dashboard() {
     setExactBytes(BigInt(exact.size) * BigInt(16));
   };
 
+  const canExportPsk1 =
+    (sketchType === "cms" && sketch !== null) ||
+    (isHll && lastHll !== null) ||
+    (isTdigest && lastDigest !== null) ||
+    (sketchType === "bloom" && lastBloom !== null);
+
+  const buildCurrentPsk1 = (): { kind: SketchKind; bytes: Uint8Array } | null => {
+    if (sketchType === "cms" && sketch) return { kind: "cms", bytes: SketchIO.writeCms(sketch) };
+    if (isHll && lastHll) return { kind: "hll", bytes: SketchIO.writeHll(lastHll) };
+    if (isTdigest && lastDigest) return { kind: "tdigest", bytes: SketchIO.writeTDigest(lastDigest) };
+    if (sketchType === "bloom" && lastBloom) return { kind: "bloom", bytes: SketchIO.writeBloom(lastBloom) };
+    return null;
+  };
+
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPsk1 = () => {
+    setIoError(null);
+    const current = buildCurrentPsk1();
+    if (!current) {
+      setIoError("Run a PSK1-supported sketch (CMS, HLL, t-digest, or Bloom) before exporting.");
+      return;
+    }
+    downloadBlob(
+      new Blob([new Uint8Array(current.bytes)], { type: "application/octet-stream" }),
+      `${current.kind}.psk1`,
+    );
+    setIoMessage(`Exported ${current.kind}.psk1 (${current.bytes.byteLength} bytes).`);
+  };
+
+  const handleExportJson = () => {
+    setIoError(null);
+    const current = buildCurrentPsk1();
+    if (!current) {
+      setIoError("Run a PSK1-supported sketch (CMS, HLL, t-digest, or Bloom) before exporting.");
+      return;
+    }
+    const payload: JsonSketchExport = {
+      format: "probabilistic-sketches-json",
+      version: 1,
+      type: current.kind,
+      summary: {
+        sketchType,
+        totalIngested,
+        distinctCount,
+        measuredError,
+        predictedError,
+        sketchBytes: sketchBytes.toString(),
+      },
+      psk1Base64: encodeBase64(current.bytes),
+    };
+    downloadBlob(
+      new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+      `${current.kind}.json`,
+    );
+    setIoMessage(`Exported ${current.kind}.json.`);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setRunError(null);
+    setIoError(null);
+    setIoMessage(null);
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_SNAPSHOT_BYTES) {
+      setIoError(
+        `File exceeds maximum snapshot size (${Math.round(MAX_SNAPSHOT_BYTES / (1024 * 1024))} MB).`,
+      );
+      return;
+    }
+    if (!Number.isSafeInteger(streamSeed)) {
+      setIoError("Seed must be a safe integer before importing.");
+      return;
+    }
+    try {
+      let bytes: Uint8Array;
+      if (file.name.toLowerCase().endsWith(".json")) {
+        const parsed = JSON.parse(await file.text()) as Partial<JsonSketchExport>;
+        if (parsed.format !== "probabilistic-sketches-json" || typeof parsed.psk1Base64 !== "string") {
+          throw new Error("Invalid JSON sketch export format.");
+        }
+        bytes = decodeBase64(parsed.psk1Base64);
+      } else {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      }
+      const kind = detectPsk1Kind(bytes);
+      const hasher = new Murmur3_128(BigInt(streamSeed));
+
+      if (kind === "cms") {
+        const imported = SketchIO.readCms(bytes, hasher);
+        clearResults();
+        setSketchType("cms");
+        setSketch(imported);
+        setSketchBytes(imported.sizeInBytes());
+        setIoMessage(`Imported CMS (${imported.width()}×${imported.depth()}) from ${file.name}.`);
+      } else if (kind === "hll") {
+        const imported = SketchIO.readHll(bytes, hasher);
+        const est = imported.estimateCardinality();
+        clearResults();
+        setSketchType("hll");
+        setHllPrecision(imported.precision());
+        setLastHll(imported);
+        setHllEstimate(est);
+        setHllSparse(false);
+        setSketchBytes(imported.sizeInBytes());
+        setIoMessage(`Imported HLL (p=${imported.precision()}, est≈${Math.round(est).toLocaleString()}) from ${file.name}.`);
+      } else if (kind === "tdigest") {
+        const imported = SketchIO.readTDigest(bytes);
+        clearResults();
+        setSketchType("tdigest");
+        setLastDigest(imported);
+        setTdCentroidCount(imported.centroidCount());
+        setTdCentroids(
+          imported.centroids().map((c) => ({
+            mean: c.mean.toFixed(1),
+            weight: Number(c.weight.toFixed(1)),
+          })),
+        );
+        setSketchBytes(imported.sizeInBytes());
+        setIoMessage(`Imported t-digest (δ=${imported.compression()}, ${imported.centroidCount()} centroids) from ${file.name}.`);
+      } else {
+        const imported = SketchIO.readBloom(bytes, hasher);
+        clearResults();
+        setSketchType("bloom");
+        setLastBloom(imported);
+        setFilterDetail(`${imported.bitCount().toString()} bits · k = ${imported.hashCount()} hashes`);
+        setSketchBytes(imported.sizeInBytes());
+        setIoMessage(`Imported BloomFilter (${imported.bitCount().toString()} bits, k=${imported.hashCount()}) from ${file.name}.`);
+      }
+    } catch (err) {
+      setIoError(err instanceof Error ? err.message : "Failed to import sketch file.");
+    }
+  };
+
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-background text-foreground">
       {/* Header */}
@@ -312,18 +624,36 @@ export default function Dashboard() {
         </div>
 
         <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".psk1,.json,.bin"
+            className="hidden"
+            onChange={handleImportFile}
+          />
+          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+            <Upload className="h-4 w-4 mr-1.5" /> Import
+          </Button>
+          <Button variant="outline" size="sm" disabled={!canExportPsk1} onClick={handleExportJson}>
+            <Download className="h-4 w-4 mr-1.5" /> JSON
+          </Button>
+          <Button variant="outline" size="sm" disabled={!canExportPsk1} onClick={handleExportPsk1}>
+            <Download className="h-4 w-4 mr-1.5" /> PSK1
+          </Button>
           <ThemeToggle />
           <Button variant="outline" size="sm" onClick={handleRun}>
             <Play className="h-4 w-4 mr-2" /> Run sketch
           </Button>
         </div>
       </header>
-      {runError && (
+      {(runError || ioError || ioMessage) && (
         <div
-          role="alert"
-          className="px-6 py-2 text-xs border-b border-border bg-destructive/10 text-destructive"
+          role={runError || ioError ? "alert" : "status"}
+          className={`px-6 py-2 text-xs border-b border-border ${
+            runError || ioError ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary"
+          }`}
         >
-          {runError}
+          {runError ?? ioError ?? ioMessage}
         </div>
       )}
 
@@ -343,21 +673,10 @@ export default function Dashboard() {
                     const next = v as SketchValue;
                     if (next === sketchType) return;
                     setSketchType(next);
-                    setSketch(null);
-                    setHllEstimate(0);
-                    setHllSparse(false);
-                    setHllSeries([]);
-                    setHllHist([]);
-                    setTdSeries([]);
-                    setTdCentroids([]);
-                    setTdCentroidCount(0);
-                    setDistinctCount(0);
-                    setTotalIngested(0);
-                    setMeasuredError(0);
-                    setPredictedError(0);
-                    setSketchBytes(BigInt(0));
-                    setExactBytes(BigInt(0));
+                    clearResults();
                     setRunError(null);
+                    setIoError(null);
+                    setIoMessage(null);
                   }}
                 >
                   <SelectTrigger className="w-full">
@@ -380,7 +699,46 @@ export default function Dashboard() {
                 <CardDescription>All tunable parameters for the selected sketch</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {isTdigest ? (
+                {isFilter ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label>Target false-positive rate</Label>
+                      <Slider
+                        value={fpRate}
+                        onValueChange={(v) => setFpRate(Array.isArray(v) ? v[0] : v)}
+                        min={0.001}
+                        max={0.1}
+                        step={0.001}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{`${(fpRate * 100).toFixed(1)}%`}</span>
+                        <span>lower = more space</span>
+                      </div>
+                    </div>
+
+                    {sketchType === "cuckoo" && (
+                      <>
+                        <Separator />
+                        <div className="space-y-2">
+                          <Label htmlFor="cuckoo-bucket-size">Bucket size (entries/bucket)</Label>
+                          <Select
+                            value={cuckooBucketSize}
+                            onValueChange={(v) => setCuckooBucketSize(v as BucketChoice)}
+                          >
+                            <SelectTrigger id="cuckoo-bucket-size" className="w-full">
+                              <SelectValue placeholder="Bucket size" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="2">2 slots</SelectItem>
+                              <SelectItem value="4">4 slots (default)</SelectItem>
+                              <SelectItem value="8">8 slots</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : isTdigest ? (
                   <>
                     <div className="space-y-2">
                       <Label>Compression (δ)</Label>
@@ -570,18 +928,20 @@ export default function Dashboard() {
                 <div>
                   <CardTitle>Empirical vs Theoretical Error</CardTitle>
                   <CardDescription>
-                    {isTdigest
-                      ? "Rank-interval error (%) across quantiles vs exact QuantileOracle"
-                      : isHll
-                        ? "Relative cardinality error (%) vs 1.04/√m standard-error bound"
-                        : "Over-count stays under the ε·N bound line"}
+                    {isFilter
+                      ? "Empirical false-positive rate vs target FP rate (2,000 negative probes)"
+                      : isTdigest
+                        ? "Rank-interval error (%) across quantiles vs exact QuantileOracle"
+                        : isHll
+                          ? "Relative cardinality error (%) vs 1.04/√m standard-error bound"
+                          : "Over-count stays under the ε·N bound line"}
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded">
-                    {isTdigest ? "Rank error %" : isHll ? "Rel error %" : "Measured max over-count"}
+                    {isFilter ? "FP rate %" : isTdigest ? "Rank error %" : isHll ? "Rel error %" : "Measured max over-count"}
                   </span>
-                  {!isTdigest && (
+                  {!isTdigest && !isFilter && (
                     <span className="text-[10px] bg-destructive/10 text-destructive px-2 py-0.5 rounded">
                       {isHll ? "1.04/√m %" : "Bound (ε·N)"}
                     </span>
@@ -591,7 +951,24 @@ export default function Dashboard() {
               <CardContent>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    {isTdigest ? (
+                    {isFilter ? (
+                      <BarChart
+                        data={
+                          filterSeries.length > 0
+                            ? filterSeries
+                            : [
+                                { metric: "Empirical FP %", pct: 0 },
+                                { metric: "Target FP %", pct: Number((fpRate * 100).toFixed(3)) },
+                              ]
+                        }
+                      >
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="metric" />
+                        <YAxis label={{ value: "FP %", angle: -90, position: "insideLeft" }} />
+                        <Tooltip />
+                        <Bar dataKey="pct" fill="var(--primary)" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    ) : isTdigest ? (
                       <BarChart data={tdSeries.length > 0 ? tdSeries : [{ q: "p50", rankErrPct: 0 }]}>
                         <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
                         <XAxis dataKey="q" />
@@ -688,14 +1065,16 @@ export default function Dashboard() {
             <Card>
               <CardHeader>
                 <CardTitle>
-                  {isTdigest ? "Max rank error" : isHll ? "Relative error" : "Max over-count"}
+                  {isFilter ? "False-positive rate" : isTdigest ? "Max rank error" : isHll ? "Relative error" : "Max over-count"}
                 </CardTitle>
                 <CardDescription>
-                  {isTdigest
-                    ? `${measuredError.toFixed(3)}% across p1–p99.9`
-                    : isHll
-                      ? `${measuredError.toFixed(2)}% (est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""})`
-                      : `${measuredError} (bound: ${predictedError.toFixed(0)})`}
+                  {isFilter
+                    ? `${measuredError.toFixed(3)}% empirical (target ${predictedError.toFixed(3)}%)`
+                    : isTdigest
+                      ? `${measuredError.toFixed(3)}% across p1–p99.9`
+                      : isHll
+                        ? `${measuredError.toFixed(2)}% (est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""})`
+                        : `${measuredError} (bound: ${predictedError.toFixed(0)})`}
                 </CardDescription>
               </CardHeader>
             </Card>
@@ -708,15 +1087,21 @@ export default function Dashboard() {
             <CardHeader>
               <CardTitle>Sketch Internals</CardTitle>
               <CardDescription>
-                {isTdigest
-                  ? "Centroid weight profile across sorted cluster means."
-                  : isHll
-                    ? "Non-zero register rank (ρ) histogram across m = 2^p registers."
-                    : "Counter cell heatmap (row × width). Hover a cell to see its value."}
+                {isFilter
+                  ? "Filter sizing, hash/fingerprint parameters, and load summary."
+                  : isTdigest
+                    ? "Centroid weight profile across sorted cluster means."
+                    : isHll
+                      ? "Non-zero register rank (ρ) histogram across m = 2^p registers."
+                      : "Counter cell heatmap (row × width). Hover a cell to see its value."}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {isTdigest ? (
+              {isFilter ? (
+                <p className="text-sm text-muted-foreground">
+                  {filterDetail || "Run the filter to inspect its configuration and footprint."}
+                </p>
+              ) : isTdigest ? (
                 tdCentroids.length > 0 ? (
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
