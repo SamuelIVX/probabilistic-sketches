@@ -17,8 +17,8 @@ Port the Java `probabilistic-sketches` library to TypeScript under `web/` with *
 1. **Phase 0 — Scaffold.** Next.js 16 + React 19 + TypeScript + Tailwind 4 + shadcn/ui + Recharts + Vitest/jsdom/Playwright; custom theme provider/toggle; `vitest.config.mts` with `@` alias; conditional static-export config. **Done.**
 2. **Phase 1 — Core primitives.** `long-ops`, `long-codec`, Murmur3-128, xxHash64 (incl. `hashLong` and out-param `hash128`), `SplittableRandom`, `UniformStream`, `ZipfianStream`, `SequentialStream`, `Hasher` interface; golden-vector tests. **Done.**
 3. **Phase 2 — Count-Min Sketch.** `CmsDimensions` (`w=⌈e/ε⌉`, `d=⌈ln(1/δ)⌉`), `CountMinSketch` (`LONG`/`INT` flat 1D), `HeavyHitters` min-heap; dashboard wired to CMS (stream controls, ε/δ sliders, error-vs-bound chart, internals heatmap, stats cards). **Done.**
-4. **Phase 3 — HyperLogLog / HLL++.** `Alpha`, `LinearCounting`, Heule 2013 bias correction (`p=4..18`), `HyperLogLog` (`BYTE`/`PACKED`, merge), `HllPlusPlus` (`BYTE`/`PACKED`/`SPARSE→PACKED`); error-vs-bound plots (`1.04/√m`); Java golden-vector tests. **Next.**
-5. **Phase 4 — t-digest.** `MergingDigest`, scale functions `K0`/`K1`/`K2`, quantile/cdf/merge, rank-interval error vs exact `QuantileOracle`; dashboard integration. **Pending.**
+4. **Phase 3 — HyperLogLog / HLL++.** `Alpha`, `LinearCounting`, Heule 2013 bias correction (`p=4..18`), `HyperLogLog` (`BYTE`/`PACKED`, merge), `HllPlusPlus` (`BYTE`/`PACKED`/`SPARSE→PACKED`); error-vs-bound plots (`1.04/√m`); Java golden-vector tests. **Done.**
+5. **Phase 4 — t-digest.** `MergingDigest`, scale functions `K0`/`K1`/`K2`, quantile/cdf/merge, rank-interval error vs exact `QuantileOracle`; dashboard integration. **Next.**
 6. **Phase 5 — Filters + import/export.** `CuckooFilter` (`FingerprintTable`, deterministic eviction), `BloomFilter`, `CountingBloomFilter`; JSON export/import + `PSK1` binary import/export; all sketch families selectable in dashboard; deploy only after explicit OK. **Pending.**
 
 ## Deferred / Open Items
