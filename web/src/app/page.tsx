@@ -37,6 +37,7 @@ import {
   detectPsk1Kind,
   encodeBase64,
   JsonSketchExport,
+  MAX_SNAPSHOT_BYTES,
   SketchIO,
   SketchKind,
 } from "@/lib/sketch-io";
@@ -151,6 +152,28 @@ export default function Dashboard() {
     };
   }, [sketch]);
 
+  const clearResults = () => {
+    setSketch(null);
+    setLastHll(null);
+    setLastDigest(null);
+    setLastBloom(null);
+    setHllEstimate(0);
+    setHllSparse(false);
+    setHllSeries([]);
+    setHllHist([]);
+    setTdSeries([]);
+    setTdCentroids([]);
+    setTdCentroidCount(0);
+    setFilterSeries([]);
+    setFilterDetail("");
+    setDistinctCount(0);
+    setTotalIngested(0);
+    setMeasuredError(0);
+    setPredictedError(0);
+    setSketchBytes(BigInt(0));
+    setExactBytes(BigInt(0));
+  };
+
   const MAX_ITEMS = 1_000_000;
 
   const handleRun = () => {
@@ -168,10 +191,15 @@ export default function Dashboard() {
     const hasher = new Murmur3_128(BigInt(streamSeed));
 
     if (isFilter) {
+      if (streamCount === 0) {
+        clearResults();
+        setRunError("Filters require at least 1 item (N >= 1).");
+        return;
+      }
       setSketch(null);
       setLastHll(null);
       setLastDigest(null);
-      const inserted = Math.max(1, streamCount);
+      const inserted = streamCount;
       const probeCount = 2000;
       const seen = new Set<string>();
       const encoder = new TextEncoder();
@@ -505,11 +533,22 @@ export default function Dashboard() {
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setRunError(null);
     setIoError(null);
     setIoMessage(null);
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (file.size > MAX_SNAPSHOT_BYTES) {
+      setIoError(
+        `File exceeds maximum snapshot size (${Math.round(MAX_SNAPSHOT_BYTES / (1024 * 1024))} MB).`,
+      );
+      return;
+    }
+    if (!Number.isSafeInteger(streamSeed)) {
+      setIoError("Seed must be a safe integer before importing.");
+      return;
+    }
     try {
       let bytes: Uint8Array;
       if (file.name.toLowerCase().endsWith(".json")) {
@@ -526,33 +565,27 @@ export default function Dashboard() {
 
       if (kind === "cms") {
         const imported = SketchIO.readCms(bytes, hasher);
+        clearResults();
         setSketchType("cms");
         setSketch(imported);
-        setLastHll(null);
-        setLastDigest(null);
-        setLastBloom(null);
         setSketchBytes(imported.sizeInBytes());
         setIoMessage(`Imported CMS (${imported.width()}×${imported.depth()}) from ${file.name}.`);
       } else if (kind === "hll") {
         const imported = SketchIO.readHll(bytes, hasher);
         const est = imported.estimateCardinality();
+        clearResults();
         setSketchType("hll");
         setHllPrecision(imported.precision());
         setLastHll(imported);
-        setSketch(null);
-        setLastDigest(null);
-        setLastBloom(null);
         setHllEstimate(est);
         setHllSparse(false);
         setSketchBytes(imported.sizeInBytes());
         setIoMessage(`Imported HLL (p=${imported.precision()}, est≈${Math.round(est).toLocaleString()}) from ${file.name}.`);
       } else if (kind === "tdigest") {
         const imported = SketchIO.readTDigest(bytes);
+        clearResults();
         setSketchType("tdigest");
         setLastDigest(imported);
-        setSketch(null);
-        setLastHll(null);
-        setLastBloom(null);
         setTdCentroidCount(imported.centroidCount());
         setTdCentroids(
           imported.centroids().map((c) => ({
@@ -564,11 +597,9 @@ export default function Dashboard() {
         setIoMessage(`Imported t-digest (δ=${imported.compression()}, ${imported.centroidCount()} centroids) from ${file.name}.`);
       } else {
         const imported = SketchIO.readBloom(bytes, hasher);
+        clearResults();
         setSketchType("bloom");
         setLastBloom(imported);
-        setSketch(null);
-        setLastHll(null);
-        setLastDigest(null);
         setFilterDetail(`${imported.bitCount().toString()} bits · k = ${imported.hashCount()} hashes`);
         setSketchBytes(imported.sizeInBytes());
         setIoMessage(`Imported BloomFilter (${imported.bitCount().toString()} bits, k=${imported.hashCount()}) from ${file.name}.`);
@@ -642,21 +673,10 @@ export default function Dashboard() {
                     const next = v as SketchValue;
                     if (next === sketchType) return;
                     setSketchType(next);
-                    setSketch(null);
-                    setHllEstimate(0);
-                    setHllSparse(false);
-                    setHllSeries([]);
-                    setHllHist([]);
-                    setTdSeries([]);
-                    setTdCentroids([]);
-                    setTdCentroidCount(0);
-                    setDistinctCount(0);
-                    setTotalIngested(0);
-                    setMeasuredError(0);
-                    setPredictedError(0);
-                    setSketchBytes(BigInt(0));
-                    setExactBytes(BigInt(0));
+                    clearResults();
                     setRunError(null);
+                    setIoError(null);
+                    setIoMessage(null);
                   }}
                 >
                   <SelectTrigger className="w-full">
@@ -700,12 +720,12 @@ export default function Dashboard() {
                       <>
                         <Separator />
                         <div className="space-y-2">
-                          <Label>Bucket size (entries/bucket)</Label>
+                          <Label htmlFor="cuckoo-bucket-size">Bucket size (entries/bucket)</Label>
                           <Select
                             value={cuckooBucketSize}
                             onValueChange={(v) => setCuckooBucketSize(v as BucketChoice)}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger id="cuckoo-bucket-size" className="w-full">
                               <SelectValue placeholder="Bucket size" />
                             </SelectTrigger>
                             <SelectContent>
