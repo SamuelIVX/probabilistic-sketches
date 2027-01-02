@@ -126,6 +126,21 @@ interface FilterChartDatum {
   highlight?: boolean;
 }
 
+interface RunMeta {
+  streamType: StreamSourceType;
+  streamSeed: number;
+  hllM: number;
+  fpRate: number;
+  tdScale: ScaleChoice;
+  tdCompression: number;
+  topK: number;
+}
+
+function formatSpaceRatio(ratio: number): string {
+  if (ratio >= 1) return `${ratio.toFixed(1)}× smaller`;
+  return `${(1 / ratio).toFixed(1)}× larger`;
+}
+
 function formatKeyShort(hex: string): string {
   if (hex.length <= 16) return `0x${hex}`;
   return `0x${hex.slice(0, 6)}…${hex.slice(-6)}`;
@@ -212,6 +227,7 @@ export default function Dashboard() {
     subtitle: string;
     data: FilterChartDatum[];
   } | null>(null);
+  const [runMeta, setRunMeta] = React.useState<RunMeta | null>(null);
   const [distinctCount, setDistinctCount] = React.useState(0);
   const [totalIngested, setTotalIngested] = React.useState(0);
   const [measuredError, setMeasuredError] = React.useState(0);
@@ -257,6 +273,7 @@ export default function Dashboard() {
     setFilterSeries([]);
     setFilterSpecs([]);
     setFilterChart(null);
+    setRunMeta(null);
     setDistinctCount(0);
     setTotalIngested(0);
     setMeasuredError(0);
@@ -325,7 +342,7 @@ export default function Dashboard() {
           { label: "Bit fill ratio", value: `${fillPct.toFixed(1)}%`, note: `optimal ≈ 50% · ${setBits.toLocaleString()} set` },
           { label: "Hash functions", value: `k = ${bf.hashCount()}`, note: "Kirsch–Mitzenmacher" },
           { label: "Theoretical FP", value: `${theoreticalFpPct.toFixed(3)}%`, note: `${fp} / ${probeCount} neg probes` },
-          { label: "Space ratio", value: `${ratio.toFixed(1)}× smaller`, note: `vs ${formatBytes(exactB)} modeled` },
+          { label: "Space ratio", value: formatSpaceRatio(ratio), note: `vs ${formatBytes(exactB)} modeled` },
         ]);
         setFilterChart({
           title: "Bit-array density (1s vs 0s)",
@@ -335,6 +352,7 @@ export default function Dashboard() {
             { label: "Unset (0)", count: unsetBits, note: `${(100 - fillPct).toFixed(1)}% remaining` },
           ],
         });
+        setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
         setMeasuredError(empPct);
         setPredictedError(targetPct);
         setDistinctCount(inserted);
@@ -377,7 +395,7 @@ export default function Dashboard() {
           { label: "Active slots", value: `${((nonZeroSlots / Math.max(1, totalSlots)) * 100).toFixed(1)}%`, note: `${nonZeroSlots.toLocaleString()} / ${totalSlots.toLocaleString()} > 0` },
           { label: "Max counter", value: `${maxCounter} / 255`, note: `${headroom} before overflow` },
           { label: "Hash functions", value: `k = ${cbf.hashCount()}`, note: "8-bit delete-safe rollback" },
-          { label: "Space ratio", value: `${ratio.toFixed(1)}× smaller`, note: `vs ${formatBytes(exactB)} modeled` },
+          { label: "Space ratio", value: formatSpaceRatio(ratio), note: `vs ${formatBytes(exactB)} modeled` },
         ]);
         setFilterChart({
           title: "Slot counter distribution",
@@ -389,6 +407,7 @@ export default function Dashboard() {
             highlight: idx > 0,
           })),
         });
+        setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
         setMeasuredError(empPct);
         setPredictedError(targetPct);
         setDistinctCount(inserted);
@@ -431,7 +450,7 @@ export default function Dashboard() {
         { label: "Fingerprint", value: `f = ${cp.fingerprintBits}-bit`, note: `${cf.bucketCount().toLocaleString()} × ${bucketSize} slots` },
         { label: "Load factor", value: `${(cf.loadFactor() * 100).toFixed(1)}%`, note: `${added.toLocaleString()} / ${totalSlots.toLocaleString()} slots` },
         { label: "Predicted FP", value: `${predictedAtLoadPct.toFixed(3)}%`, note: `${fp} / ${probeCount} neg probes` },
-        { label: "Space ratio", value: `${ratio.toFixed(1)}× smaller`, note: `vs ${formatBytes(exactB)} modeled` },
+        { label: "Space ratio", value: formatSpaceRatio(ratio), note: `vs ${formatBytes(exactB)} modeled` },
       ]);
       setFilterChart({
         title: "Bucket slot occupancy",
@@ -441,6 +460,7 @@ export default function Dashboard() {
           { label: "Free", count: freeSlots, note: `${((freeSlots / Math.max(1, totalSlots)) * 100).toFixed(1)}% headroom` },
         ],
       });
+      setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
       setMeasuredError(empPct);
       setPredictedError(targetPct);
       setDistinctCount(added);
@@ -496,6 +516,7 @@ export default function Dashboard() {
       setTdSeries(series);
       setTdCentroids(cents);
       setTdCentroidCount(digest.centroidCount());
+      setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
       setMeasuredError(Number((maxRankErr * 100).toFixed(3)));
       setPredictedError(0);
       setDistinctCount(digest.centroidCount());
@@ -567,6 +588,7 @@ export default function Dashboard() {
       setHllSparse(hll instanceof HllPlusPlus && hll.isSparse());
       setHllSeries(series);
       setHllHist(hist);
+      setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
       setMeasuredError(Number((relErr * 100).toFixed(2)));
       setPredictedError(boundPct);
       setDistinctCount(seen.size);
@@ -623,6 +645,7 @@ export default function Dashboard() {
     setLastBloom(null);
     setCmsSeries(series);
     setHeavyHitters(hitters);
+    setRunMeta({ streamType, streamSeed, hllM, fpRate, tdScale, tdCompression, topK });
     setMeasuredError(maxMeasured);
     setPredictedError(bound);
     setDistinctCount(exact.size);
@@ -635,6 +658,7 @@ export default function Dashboard() {
     epsilon,
     fpRate,
     hllBackend,
+    hllM,
     hllPrecision,
     hllStdErr,
     isFilter,
@@ -848,9 +872,14 @@ export default function Dashboard() {
             className="hidden"
             onChange={handleImportFile}
           />
-          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Import snapshot"
+            onClick={() => fileInputRef.current?.click()}
+          >
             <Upload className="mr-1.5 h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Import</span>
+            <span className="sr-only sm:not-sr-only">Import</span>
           </Button>
           <Button variant="outline" size="sm" disabled={!canExportPsk1} onClick={handleExportJson}>
             <Download className="mr-1.5 h-3.5 w-3.5" />
@@ -1173,7 +1202,11 @@ export default function Dashboard() {
             <StatCard
               label="Items ingested"
               value={totalIngested.toLocaleString()}
-              detail={`${streamType} stream · seed ${streamSeed}`}
+              detail={
+                runMeta
+                  ? `${runMeta.streamType} stream · seed ${runMeta.streamSeed}`
+                  : "No run yet"
+              }
             />
             <StatCard
               label={isTdigest ? "Centroids" : isFilter ? "Inserted keys" : "Distinct keys"}
@@ -1184,7 +1217,7 @@ export default function Dashboard() {
               }
               detail={
                 memoryRatio > 0
-                  ? `${formatBytes(sketchBytes)} (${memoryRatio.toFixed(1)}× smaller)`
+                  ? `${formatBytes(sketchBytes)} (${formatSpaceRatio(memoryRatio)})`
                   : formatBytes(sketchBytes)
               }
             />
@@ -1287,7 +1320,9 @@ export default function Dashboard() {
                           <SketchTooltip
                             valueFormatter={(v) => `${Number(v).toFixed(3)}%`}
                             nameFormatter={() => "FP rate"}
-                            note={() => `Target is ${(fpRate * 100).toFixed(2)}% over 2,000 negative probes`}
+                            note={() =>
+                              `Target is ${((runMeta?.fpRate ?? fpRate) * 100).toFixed(2)}% over 2,000 negative probes`
+                            }
                           />
                         }
                       />
@@ -1313,7 +1348,9 @@ export default function Dashboard() {
                             labelPrefix="Quantile"
                             valueFormatter={(v) => `${Number(v).toFixed(3)}%`}
                             nameFormatter={() => "Rank error"}
-                            note={() => `Scale ${tdScale} · δ = ${tdCompression}`}
+                            note={() =>
+                              `Scale ${runMeta?.tdScale ?? tdScale} · δ = ${runMeta?.tdCompression ?? tdCompression}`
+                            }
                           />
                         }
                       />
@@ -1478,7 +1515,7 @@ export default function Dashboard() {
                           nameFormatter={() => "Footprint"}
                           note={() =>
                             memoryRatio > 0
-                              ? `${memoryRatio.toFixed(1)}× ${memoryRatio >= 1 ? "smaller" : "larger"} than modeled exact baseline`
+                              ? `${formatSpaceRatio(memoryRatio)} than modeled exact baseline`
                               : null
                           }
                         />
@@ -1631,7 +1668,7 @@ export default function Dashboard() {
                             note={(_, label) => {
                               const row = hllHist.find((h) => h.rho === String(label));
                               return row
-                                ? `${row.sharePct.toFixed(2)}% of ${hllM.toLocaleString()} total registers`
+                                ? `${row.sharePct.toFixed(2)}% of ${(runMeta?.hllM ?? hllM).toLocaleString()} total registers`
                                 : null;
                             }}
                           />
@@ -1702,7 +1739,7 @@ export default function Dashboard() {
                   <div className="mb-2 flex items-center justify-between">
                     <h3 className="text-xs font-medium text-foreground">Top-K heavy hitters</h3>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      k = {topK}
+                      k = {runMeta?.topK ?? topK}
                     </span>
                   </div>
                   {heavyHitters.length > 0 ? (
