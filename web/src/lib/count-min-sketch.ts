@@ -1,4 +1,4 @@
-import { Hasher } from "@/lib/hasher";
+import { Hasher, requireCompatibleHashers } from "@/lib/hasher";
 import { CmsDimensions } from "@/lib/cms-dimensions";
 import { HeavyHitters } from "@/lib/heavy-hitters";
 
@@ -170,6 +170,72 @@ export class CountMinSketch {
       throw new RangeError(`col out of bounds: ${col}`);
     }
     return this.getCell(row, col);
+  }
+
+  protected incrementCell(row: number, col: number, delta: bigint): void {
+    const idx = row * this.w + col;
+    if (this.backend === CmsBackend.INT) {
+      const next = BigInt(this.intTable![idx]) + delta;
+      if (next > BigInt(INT_MAX) || next < BigInt(-2147483648)) {
+        throw new Error(`INT counter overflow at (${row}, ${col})`);
+      }
+      this.intTable![idx] = Number(next);
+    } else {
+      const next = this.longTable![idx] + delta;
+      if (next > LONG_MAX || next < -LONG_MAX - BigInt(1)) {
+        throw new Error(`LONG counter overflow at (${row}, ${col})`);
+      }
+      this.longTable![idx] = next;
+    }
+  }
+
+  merge(other: CountMinSketch): void {
+    if (!other) throw new Error("other must not be null");
+    if (other.w !== this.w || other.d !== this.d) {
+      throw new Error(
+        `dimension mismatch: this=(${this.w}x${this.d}), other=(${other.w}x${other.d})`,
+      );
+    }
+    requireCompatibleHashers(this.hasher, other.hasher);
+    // Validate overflow before mutating any cell.
+    for (let r = 0; r < this.d; r++) {
+      for (let c = 0; c < this.w; c++) {
+        const sum = this.getCell(r, c) + other.getCell(r, c);
+        const max = this.backend === CmsBackend.INT ? BigInt(INT_MAX) : LONG_MAX;
+        if (sum > max) {
+          throw new Error(`CMS overflow on merge at (${r}, ${c})`);
+        }
+      }
+    }
+    for (let r = 0; r < this.d; r++) {
+      for (let c = 0; c < this.w; c++) {
+        this.incrementCell(r, c, other.getCell(r, c));
+      }
+    }
+  }
+
+  static fromCells(
+    dim: CmsDimensions,
+    backend: CmsBackend,
+    hasher: Hasher,
+    topK: number,
+    cells: readonly bigint[],
+  ): CountMinSketch {
+    const cms = new CountMinSketch(dim, hasher, topK, backend);
+    const total = dim.width * dim.depth;
+    if (cells.length !== total) {
+      throw new Error(`cell length mismatch: expected ${total}, got ${cells.length}`);
+    }
+    for (let r = 0; r < dim.depth; r++) {
+      for (let c = 0; c < dim.width; c++) {
+        const val = cells[r * dim.width + c];
+        if (val < BigInt(0)) {
+          throw new Error(`negative cell value at (${r}, ${c}): ${val}`);
+        }
+        cms.incrementCell(r, c, val);
+      }
+    }
+    return cms;
   }
 
   private getCell(row: number, col: number): bigint {

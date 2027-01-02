@@ -296,6 +296,71 @@ export class MergingDigest {
     return out;
   }
 
+  static fromCentroids(
+    compression: number,
+    scale: ScaleFunction,
+    min: number,
+    max: number,
+    totalWeight: number,
+    uniformCollapsed: boolean,
+    means: readonly number[],
+    weights: readonly number[],
+  ): MergingDigest {
+    if (means.length !== weights.length) {
+      throw new Error(`means/weights length mismatch: ${means.length} vs ${weights.length}`);
+    }
+    if (!Number.isFinite(totalWeight) || totalWeight < 0.0) {
+      throw new Error(`invalid totalWeight: ${totalWeight}`);
+    }
+    const digest = new MergingDigest(compression, scale);
+    if (means.length === 0) {
+      if (totalWeight !== 0.0) {
+        throw new Error("non-zero totalWeight with zero centroids");
+      }
+      return digest;
+    }
+    if (totalWeight <= 0.0) {
+      throw new Error(`non-empty digest requires totalWeight > 0: ${totalWeight}`);
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+      throw new Error(`invalid min/max: min=${min}, max=${max}`);
+    }
+    let weightSum = 0.0;
+    let prevMean = -Infinity;
+    for (let i = 0; i < means.length; i++) {
+      const m = means[i];
+      const w = weights[i];
+      if (!Number.isFinite(m) || m < min || m > max) {
+        throw new Error(`centroid mean out of [${min}, ${max}] at ${i}: ${m}`);
+      }
+      if (m < prevMean) {
+        throw new Error(`centroid means must be sorted non-decreasing at ${i}`);
+      }
+      if (!Number.isFinite(w) || w <= 0.0) {
+        throw new Error(`centroid weight must be finite and > 0 at ${i}: ${w}`);
+      }
+      prevMean = m;
+      weightSum += w;
+    }
+    const tol = Math.max(1e-9, Math.abs(totalWeight) * 1e-9);
+    if (!Number.isFinite(weightSum) || Math.abs(weightSum - totalWeight) > tol) {
+      throw new Error(`centroid weight sum mismatch: sum=${weightSum}, totalWeight=${totalWeight}`);
+    }
+    if (uniformCollapsed && (means.length !== 1 || min !== max || means[0] !== min)) {
+      throw new Error("inconsistent uniformCollapsed metadata");
+    }
+    digest._min = min;
+    digest._max = max;
+    digest._totalWeight = totalWeight;
+    digest.mergedWeight = totalWeight;
+    digest.uniformCollapsed = uniformCollapsed;
+    digest.means = Float64Array.from(means);
+    digest.weights = Float64Array.from(weights);
+    digest._centroidCount = means.length;
+    digest.ensureScratchCapacity(digest._centroidCount + digest.bufferMeans.length);
+    return digest;
+  }
+
   sizeInBytes(): bigint {
     const doubleArrays =
       this.means.length +
