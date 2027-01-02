@@ -1,34 +1,38 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const ibmPlexSans = IBM_Plex_Sans({
+  weight: ["400", "500", "600"],
+  variable: "--font-ibm-plex-sans",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  weight: ["400", "500"],
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "Probabilistic Sketches Dashboard",
-  description: "Interactive dashboard for HyperLogLog, Count-Min Sketch, t-digest, and Cuckoo filter",
+  title: "Probabilistic Sketches",
+  description:
+    "Interactive dashboard for Count-Min Sketch, HyperLogLog/HLL++, t-digest, Bloom, Counting Bloom, and Cuckoo filters with PSK1 snapshots",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${ibmPlexSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <ThemeProvider defaultTheme="system" storageKey="sketch-theme">
-        <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col bg-background text-foreground font-sans">
+        <ThemeProvider defaultTheme="system" storageKey="sketch-theme">
           {children}
-        </body>
-      </ThemeProvider>
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
