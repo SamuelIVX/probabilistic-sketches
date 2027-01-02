@@ -25,17 +25,22 @@ import { CmsBackend, CountMinSketch } from "@/lib/count-min-sketch";
 import { CmsDimensions } from "@/lib/cms-dimensions";
 import { HllPlusPlus } from "@/lib/hll-plus-plus";
 import { HyperLogLog } from "@/lib/hyperloglog";
+import { MergingDigest } from "@/lib/merging-digest";
 import { Murmur3_128 } from "@/lib/murmur3-128";
-import { SequentialStream, UniformStream, ZipfianStream } from "@/lib/streams";
+import { QuantileOracle } from "@/lib/quantile-oracle";
+import { SCALE_FUNCTIONS } from "@/lib/scale-function";
+import { SequentialStream, SplittableRandom, UniformStream, ZipfianStream } from "@/lib/streams";
 
 const sketches = [
   { value: "cms", label: "Count-Min Sketch" },
   { value: "hll", label: "HyperLogLog" },
   { value: "hllpp", label: "HyperLogLog++" },
+  { value: "tdigest", label: "t-digest" },
 ] as const;
 
 type SketchValue = (typeof sketches)[number]["value"];
 type HllBackendChoice = "BYTE" | "PACKED" | "SPARSE";
+type ScaleChoice = "K0" | "K1" | "K2";
 
 type StreamSourceType = "uniform" | "zipfian" | "sequential";
 
@@ -46,11 +51,14 @@ export default function Dashboard() {
   const [topK, setTopK] = React.useState(10);
   const [hllPrecision, setHllPrecision] = React.useState(12);
   const [hllBackend, setHllBackend] = React.useState<HllBackendChoice>("PACKED");
+  const [tdCompression, setTdCompression] = React.useState(100);
+  const [tdScale, setTdScale] = React.useState<ScaleChoice>("K1");
   const [streamCount, setStreamCount] = React.useState(10000);
   const [streamType, setStreamType] = React.useState<StreamSourceType>("uniform");
   const [streamSeed, setStreamSeed] = React.useState(42);
 
   const isHll = sketchType === "hll" || sketchType === "hllpp";
+  const isTdigest = sketchType === "tdigest";
   const hllM = 1 << hllPrecision;
   const hllStdErr = 1.04 / Math.sqrt(hllM);
 
@@ -71,6 +79,9 @@ export default function Dashboard() {
     Array<{ step: string; relErrorPct: number; boundPct: number }>
   >([]);
   const [hllHist, setHllHist] = React.useState<Array<{ rho: string; count: number }>>([]);
+  const [tdSeries, setTdSeries] = React.useState<Array<{ q: string; rankErrPct: number }>>([]);
+  const [tdCentroids, setTdCentroids] = React.useState<Array<{ mean: string; weight: number }>>([]);
+  const [tdCentroidCount, setTdCentroidCount] = React.useState(0);
   const [distinctCount, setDistinctCount] = React.useState(0);
   const [totalIngested, setTotalIngested] = React.useState(0);
 
@@ -125,6 +136,53 @@ export default function Dashboard() {
     }
 
     const hasher = new Murmur3_128(BigInt(streamSeed));
+
+    if (isTdigest) {
+      const digest = new MergingDigest(tdCompression, SCALE_FUNCTIONS[tdScale]);
+      const oracle = new QuantileOracle();
+      const rng = new SplittableRandom(streamSeed);
+      setSketch(null);
+
+      for (let i = 0; i < streamCount; i++) {
+        let v: number;
+        if (streamType === "uniform") {
+          v = rng.nextDouble() * 1000.0;
+        } else if (streamType === "zipfian") {
+          const u = Math.max(1e-9, rng.nextDouble());
+          v = Math.pow(u, -0.5);
+        } else {
+          v = i;
+        }
+        digest.add(v);
+        oracle.add(v);
+      }
+
+      const qs = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 0.999];
+      let maxRankErr = 0;
+      const series = qs.map((q) => {
+        const est = digest.quantile(q);
+        const lo = oracle.cdfLower(est);
+        const hi = oracle.cdf(est);
+        const dist = q < lo ? lo - q : q > hi ? q - hi : 0;
+        if (dist > maxRankErr) maxRankErr = dist;
+        return { q: `p${q * 100}`, rankErrPct: Number((dist * 100).toFixed(3)) };
+      });
+      const cents = digest.centroids().map((c) => ({
+        mean: c.mean.toFixed(1),
+        weight: Number(c.weight.toFixed(1)),
+      }));
+
+      setTdSeries(series);
+      setTdCentroids(cents);
+      setTdCentroidCount(digest.centroidCount());
+      setMeasuredError(Number((maxRankErr * 100).toFixed(3)));
+      setPredictedError(0);
+      setDistinctCount(digest.centroidCount());
+      setTotalIngested(streamCount);
+      setSketchBytes(digest.sizeInBytes());
+      setExactBytes(oracle.sizeInBytes());
+      return;
+    }
 
     // Generate stream
     let stream: IterableIterator<Uint8Array>;
@@ -304,7 +362,40 @@ export default function Dashboard() {
                 <CardDescription>All tunable parameters for the selected sketch</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {isHll ? (
+                {isTdigest ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label>Compression (δ)</Label>
+                      <Slider
+                        value={tdCompression}
+                        onValueChange={(v) => setTdCompression(Array.isArray(v) ? v[0] : v)}
+                        min={20}
+                        max={500}
+                        step={10}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{`δ = ${tdCompression}`}</span>
+                        <span>higher = tighter tails</span>
+                      </div>
+                    </div>
+
+                    <Separator />
+
+                    <div className="space-y-2">
+                      <Label>Scale function</Label>
+                      <Select value={tdScale} onValueChange={(v) => setTdScale(v as ScaleChoice)}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select scale" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="K0">K0 (linear)</SelectItem>
+                          <SelectItem value="K1">K1 (arcsin, default)</SelectItem>
+                          <SelectItem value="K2">K2 (log-odds)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                ) : isHll ? (
                   <>
                     <div className="space-y-2">
                       <Label>Precision (p)</Label>
@@ -461,24 +552,36 @@ export default function Dashboard() {
                 <div>
                   <CardTitle>Empirical vs Theoretical Error</CardTitle>
                   <CardDescription>
-                    {isHll
-                      ? "Relative cardinality error (%) vs 1.04/√m standard-error bound"
-                      : "Over-count stays under the ε·N bound line"}
+                    {isTdigest
+                      ? "Rank-interval error (%) across quantiles vs exact QuantileOracle"
+                      : isHll
+                        ? "Relative cardinality error (%) vs 1.04/√m standard-error bound"
+                        : "Over-count stays under the ε·N bound line"}
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded">
-                    {isHll ? "Rel error %" : "Measured max over-count"}
+                    {isTdigest ? "Rank error %" : isHll ? "Rel error %" : "Measured max over-count"}
                   </span>
-                  <span className="text-[10px] bg-destructive/10 text-destructive px-2 py-0.5 rounded">
-                    {isHll ? "1.04/√m %" : "Bound (ε·N)"}
-                  </span>
+                  {!isTdigest && (
+                    <span className="text-[10px] bg-destructive/10 text-destructive px-2 py-0.5 rounded">
+                      {isHll ? "1.04/√m %" : "Bound (ε·N)"}
+                    </span>
+                  )}
                 </div>
               </CardHeader>
               <CardContent>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    {isHll ? (
+                    {isTdigest ? (
+                      <BarChart data={tdSeries.length > 0 ? tdSeries : [{ q: "p50", rankErrPct: 0 }]}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="q" />
+                        <YAxis label={{ value: "Rank err %", angle: -90, position: "insideLeft" }} />
+                        <Tooltip />
+                        <Bar dataKey="rankErrPct" fill="var(--primary)" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    ) : isHll ? (
                       <LineChart
                         data={
                           hllSeries.length > 0
@@ -556,17 +659,25 @@ export default function Dashboard() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>Distinct keys</CardTitle>
-                <CardDescription>{distinctCount.toLocaleString()} unique keys</CardDescription>
+                <CardTitle>{isTdigest ? "Centroids" : "Distinct keys"}</CardTitle>
+                <CardDescription>
+                  {isTdigest
+                    ? `${tdCentroidCount.toLocaleString()} summary clusters`
+                    : `${distinctCount.toLocaleString()} unique keys`}
+                </CardDescription>
               </CardHeader>
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>{isHll ? "Relative error" : "Max over-count"}</CardTitle>
+                <CardTitle>
+                  {isTdigest ? "Max rank error" : isHll ? "Relative error" : "Max over-count"}
+                </CardTitle>
                 <CardDescription>
-                  {isHll
-                    ? `${measuredError.toFixed(2)}% (est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""})`
-                    : `${measuredError} (bound: ${predictedError.toFixed(0)})`}
+                  {isTdigest
+                    ? `${measuredError.toFixed(3)}% across p1–p99.9`
+                    : isHll
+                      ? `${measuredError.toFixed(2)}% (est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""})`
+                      : `${measuredError} (bound: ${predictedError.toFixed(0)})`}
                 </CardDescription>
               </CardHeader>
             </Card>
@@ -579,13 +690,31 @@ export default function Dashboard() {
             <CardHeader>
               <CardTitle>Sketch Internals</CardTitle>
               <CardDescription>
-                {isHll
-                  ? "Non-zero register rank (ρ) histogram across m = 2^p registers."
-                  : "Counter cell heatmap (row × width). Hover a cell to see its value."}
+                {isTdigest
+                  ? "Centroid weight profile across sorted cluster means."
+                  : isHll
+                    ? "Non-zero register rank (ρ) histogram across m = 2^p registers."
+                    : "Counter cell heatmap (row × width). Hover a cell to see its value."}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {isHll ? (
+              {isTdigest ? (
+                tdCentroids.length > 0 ? (
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={tdCentroids}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="mean" />
+                        <YAxis />
+                        <Tooltip />
+                        <Bar dataKey="weight" fill="var(--primary)" radius={[3, 3, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Run the sketch to inspect centroids.</p>
+                )
+              ) : isHll ? (
                 hllHist.length > 0 ? (
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
