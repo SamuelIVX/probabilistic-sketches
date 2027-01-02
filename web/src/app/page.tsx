@@ -23,14 +23,19 @@ import {
 import { Zap, Play } from "lucide-react";
 import { CmsBackend, CountMinSketch } from "@/lib/count-min-sketch";
 import { CmsDimensions } from "@/lib/cms-dimensions";
+import { HllPlusPlus } from "@/lib/hll-plus-plus";
+import { HyperLogLog } from "@/lib/hyperloglog";
 import { Murmur3_128 } from "@/lib/murmur3-128";
 import { SequentialStream, UniformStream, ZipfianStream } from "@/lib/streams";
 
 const sketches = [
   { value: "cms", label: "Count-Min Sketch" },
+  { value: "hll", label: "HyperLogLog" },
+  { value: "hllpp", label: "HyperLogLog++" },
 ] as const;
 
 type SketchValue = (typeof sketches)[number]["value"];
+type HllBackendChoice = "BYTE" | "PACKED" | "SPARSE";
 
 type StreamSourceType = "uniform" | "zipfian" | "sequential";
 
@@ -39,9 +44,15 @@ export default function Dashboard() {
   const [epsilon, setEpsilon] = React.useState(0.01);
   const [delta, setDelta] = React.useState(0.01);
   const [topK, setTopK] = React.useState(10);
+  const [hllPrecision, setHllPrecision] = React.useState(12);
+  const [hllBackend, setHllBackend] = React.useState<HllBackendChoice>("PACKED");
   const [streamCount, setStreamCount] = React.useState(10000);
   const [streamType, setStreamType] = React.useState<StreamSourceType>("uniform");
   const [streamSeed, setStreamSeed] = React.useState(42);
+
+  const isHll = sketchType === "hll" || sketchType === "hllpp";
+  const hllM = 1 << hllPrecision;
+  const hllStdErr = 1.04 / Math.sqrt(hllM);
 
   // Derived CMS dimensions
   const dims = React.useMemo(() => {
@@ -54,6 +65,12 @@ export default function Dashboard() {
 
   // Sketch instance + exact oracle + stream data
   const [sketch, setSketch] = React.useState<CountMinSketch | null>(null);
+  const [hllEstimate, setHllEstimate] = React.useState(0);
+  const [hllSparse, setHllSparse] = React.useState(false);
+  const [hllSeries, setHllSeries] = React.useState<
+    Array<{ step: string; relErrorPct: number; boundPct: number }>
+  >([]);
+  const [hllHist, setHllHist] = React.useState<Array<{ rho: string; count: number }>>([]);
   const [distinctCount, setDistinctCount] = React.useState(0);
   const [totalIngested, setTotalIngested] = React.useState(0);
 
@@ -107,9 +124,7 @@ export default function Dashboard() {
       return;
     }
 
-    // Build a fresh CMS sketch
     const hasher = new Murmur3_128(BigInt(streamSeed));
-    const newSketch = new CountMinSketch(dims, hasher, topK, CmsBackend.LONG);
 
     // Generate stream
     let stream: IterableIterator<Uint8Array>;
@@ -120,6 +135,66 @@ export default function Dashboard() {
     } else {
       stream = new SequentialStream(streamSeed).keys(streamCount);
     }
+
+    if (isHll) {
+      const effectiveBackend =
+        sketchType === "hll" && hllBackend === "SPARSE" ? "PACKED" : hllBackend;
+      const hll =
+        sketchType === "hllpp"
+          ? HllPlusPlus.of(hllPrecision, effectiveBackend, hasher)
+          : HyperLogLog.of(hllPrecision, effectiveBackend, hasher);
+      setSketch(null);
+
+      const seen = new Set<string>();
+      const checkpoints = Math.max(1, Math.floor(streamCount / 10));
+      const series: Array<{ step: string; relErrorPct: number; boundPct: number }> = [];
+      const boundPct = Number((hllStdErr * 100).toFixed(2));
+      let count = 0;
+
+      for (const key of stream) {
+        hll.add(key);
+        seen.add(bytesToHex(key));
+        count++;
+        if (count % checkpoints === 0 || count === streamCount) {
+          const est = hll.estimateCardinality();
+          const relPct = seen.size > 0 ? Math.abs(est - seen.size) / seen.size : 0;
+          series.push({
+            step: count.toLocaleString(),
+            relErrorPct: Number((relPct * 100).toFixed(2)),
+            boundPct,
+          });
+        }
+      }
+
+      const finalEst = hll.estimateCardinality();
+      const relErr = seen.size > 0 ? Math.abs(finalEst - seen.size) / seen.size : 0;
+      const buckets = new Map<number, number>();
+      for (let i = 0; i < hll.registerCount(); i++) {
+        const r = hll.getRegister(i);
+        if (r > 0) {
+          buckets.set(r, (buckets.get(r) ?? 0) + 1);
+        }
+      }
+      const hist = Array.from(buckets.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([rho, cnt]) => ({ rho: String(rho), count: cnt }));
+
+      setHllEstimate(finalEst);
+      setHllSparse(hll instanceof HllPlusPlus && hll.isSparse());
+      setHllSeries(series);
+      setHllHist(hist);
+      setMeasuredError(Number((relErr * 100).toFixed(2)));
+      setPredictedError(boundPct);
+      setDistinctCount(seen.size);
+      setTotalIngested(count);
+      setSketchBytes(hll.sizeInBytes());
+      setExactBytes(BigInt(seen.size) * BigInt(8));
+      return;
+    }
+
+    // Build a fresh CMS sketch
+    const newSketch = new CountMinSketch(dims, hasher, topK, CmsBackend.LONG);
+    setSketch(newSketch);
 
     const exact = new Map<string, number>();
     let count = 0;
@@ -191,7 +266,23 @@ export default function Dashboard() {
               <CardContent>
                 <Select
                   value={sketchType}
-                  onValueChange={(v) => setSketchType(v as SketchValue)}
+                  onValueChange={(v) => {
+                    const next = v as SketchValue;
+                    if (next === sketchType) return;
+                    setSketchType(next);
+                    setSketch(null);
+                    setHllEstimate(0);
+                    setHllSparse(false);
+                    setHllSeries([]);
+                    setHllHist([]);
+                    setDistinctCount(0);
+                    setTotalIngested(0);
+                    setMeasuredError(0);
+                    setPredictedError(0);
+                    setSketchBytes(BigInt(0));
+                    setExactBytes(BigInt(0));
+                    setRunError(null);
+                  }}
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select a sketch" />
@@ -213,54 +304,96 @@ export default function Dashboard() {
                 <CardDescription>All tunable parameters for the selected sketch</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label>ε (error tolerance)</Label>
-                  <Slider
-                    value={epsilon}
-                    onValueChange={(v) => setEpsilon(Array.isArray(v) ? v[0] : v)}
-                    min={0.001}
-                    max={0.5}
-                    step={0.001}
-                  />
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{epsilon.toFixed(3)}</span>
-                    <span>{`width ≈ ${width}`}</span>
-                  </div>
-                </div>
+                {isHll ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label>Precision (p)</Label>
+                      <Slider
+                        value={hllPrecision}
+                        onValueChange={(v) => setHllPrecision(Array.isArray(v) ? v[0] : v)}
+                        min={4}
+                        max={18}
+                        step={1}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{`p = ${hllPrecision} (m = ${hllM.toLocaleString()})`}</span>
+                        <span>{`σ ≈ ${(hllStdErr * 100).toFixed(2)}%`}</span>
+                      </div>
+                    </div>
 
-                <Separator />
+                    <Separator />
 
-                <div className="space-y-2">
-                  <Label>δ (failure probability)</Label>
-                  <Slider
-                    value={delta}
-                    onValueChange={(v) => setDelta(Array.isArray(v) ? v[0] : v)}
-                    min={0.001}
-                    max={0.5}
-                    step={0.001}
-                  />
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{delta.toFixed(3)}</span>
-                    <span>{`depth ≈ ${depth}`}</span>
-                  </div>
-                </div>
+                    <div className="space-y-2">
+                      <Label>Backend</Label>
+                      <Select
+                        value={sketchType === "hll" && hllBackend === "SPARSE" ? "PACKED" : hllBackend}
+                        onValueChange={(v) => setHllBackend(v as HllBackendChoice)}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select backend" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="BYTE">BYTE (1 byte/reg)</SelectItem>
+                          <SelectItem value="PACKED">PACKED (6 bits/reg)</SelectItem>
+                          {sketchType === "hllpp" && (
+                            <SelectItem value="SPARSE">SPARSE → PACKED</SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <Label>ε (error tolerance)</Label>
+                      <Slider
+                        value={epsilon}
+                        onValueChange={(v) => setEpsilon(Array.isArray(v) ? v[0] : v)}
+                        min={0.001}
+                        max={0.5}
+                        step={0.001}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{epsilon.toFixed(3)}</span>
+                        <span>{`width ≈ ${width}`}</span>
+                      </div>
+                    </div>
 
-                <Separator />
+                    <Separator />
 
-                <div className="space-y-2">
-                  <Label>Top-K heavy hitters</Label>
-                  <Slider
-                    value={topK}
-                    onValueChange={(v) => setTopK(Array.isArray(v) ? v[0] : v)}
-                    min={0}
-                    max={50}
-                    step={1}
-                  />
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{topK}</span>
-                    <span>tracked keys</span>
-                  </div>
-                </div>
+                    <div className="space-y-2">
+                      <Label>δ (failure probability)</Label>
+                      <Slider
+                        value={delta}
+                        onValueChange={(v) => setDelta(Array.isArray(v) ? v[0] : v)}
+                        min={0.001}
+                        max={0.5}
+                        step={0.001}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{delta.toFixed(3)}</span>
+                        <span>{`depth ≈ ${depth}`}</span>
+                      </div>
+                    </div>
+
+                    <Separator />
+
+                    <div className="space-y-2">
+                      <Label>Top-K heavy hitters</Label>
+                      <Slider
+                        value={topK}
+                        onValueChange={(v) => setTopK(Array.isArray(v) ? v[0] : v)}
+                        min={0}
+                        max={50}
+                        step={1}
+                      />
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>{topK}</span>
+                        <span>tracked keys</span>
+                      </div>
+                    </div>
+                  </>
+                )}
               </CardContent>
             </Card>
 
@@ -328,30 +461,53 @@ export default function Dashboard() {
                 <div>
                   <CardTitle>Empirical vs Theoretical Error</CardTitle>
                   <CardDescription>
-                    Over-count stays under the ε·N bound line
+                    {isHll
+                      ? "Relative cardinality error (%) vs 1.04/√m standard-error bound"
+                      : "Over-count stays under the ε·N bound line"}
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-1">
-                  <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded">Measured max over-count</span>
-                  <span className="text-[10px] bg-destructive/10 text-destructive px-2 py-0.5 rounded">Bound (ε·N)</span>
+                  <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded">
+                    {isHll ? "Rel error %" : "Measured max over-count"}
+                  </span>
+                  <span className="text-[10px] bg-destructive/10 text-destructive px-2 py-0.5 rounded">
+                    {isHll ? "1.04/√m %" : "Bound (ε·N)"}
+                  </span>
                 </div>
               </CardHeader>
               <CardContent>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart
-                      data={[
-                        { name: "Start", measured: 0, bound: predictedError },
-                        { name: "End", measured: measuredError, bound: predictedError },
-                      ]}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                      <XAxis dataKey="name" />
-                      <YAxis label={{ value: "Error count", angle: -90, position: "insideLeft" }} />
-                      <Tooltip />
-                      <Line type="monotone" dataKey="measured" stroke="var(--primary)" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="bound" stroke="var(--destructive)" strokeWidth={2} strokeDasharray="4 4" dot={false} />
-                    </LineChart>
+                    {isHll ? (
+                      <LineChart
+                        data={
+                          hllSeries.length > 0
+                            ? hllSeries
+                            : [{ step: "0", relErrorPct: 0, boundPct: Number((hllStdErr * 100).toFixed(2)) }]
+                        }
+                      >
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="step" />
+                        <YAxis label={{ value: "Error %", angle: -90, position: "insideLeft" }} />
+                        <Tooltip />
+                        <Line type="monotone" dataKey="relErrorPct" stroke="var(--primary)" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="boundPct" stroke="var(--destructive)" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                      </LineChart>
+                    ) : (
+                      <LineChart
+                        data={[
+                          { name: "Start", measured: 0, bound: predictedError },
+                          { name: "End", measured: measuredError, bound: predictedError },
+                        ]}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="name" />
+                        <YAxis label={{ value: "Error count", angle: -90, position: "insideLeft" }} />
+                        <Tooltip />
+                        <Line type="monotone" dataKey="measured" stroke="var(--primary)" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="bound" stroke="var(--destructive)" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                      </LineChart>
+                    )}
                   </ResponsiveContainer>
                 </div>
               </CardContent>
@@ -406,8 +562,12 @@ export default function Dashboard() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>Max over-count</CardTitle>
-                <CardDescription>{measuredError} (bound: {predictedError.toFixed(0)})</CardDescription>
+                <CardTitle>{isHll ? "Relative error" : "Max over-count"}</CardTitle>
+                <CardDescription>
+                  {isHll
+                    ? `${measuredError.toFixed(2)}% (est ${Math.round(hllEstimate).toLocaleString()} · σ ${predictedError.toFixed(2)}%${sketchType === "hllpp" ? ` · ${hllSparse ? "sparse" : "dense"}` : ""})`
+                    : `${measuredError} (bound: ${predictedError.toFixed(0)})`}
+                </CardDescription>
               </CardHeader>
             </Card>
           </div>
@@ -419,11 +579,29 @@ export default function Dashboard() {
             <CardHeader>
               <CardTitle>Sketch Internals</CardTitle>
               <CardDescription>
-                Counter cell heatmap (row × width). Hover a cell to see its value.
+                {isHll
+                  ? "Non-zero register rank (ρ) histogram across m = 2^p registers."
+                  : "Counter cell heatmap (row × width). Hover a cell to see its value."}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {inspect ? (
+              {isHll ? (
+                hllHist.length > 0 ? (
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={hllHist}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="rho" label={{ value: "ρ (rank)", position: "insideBottom", offset: -4 }} />
+                        <YAxis />
+                        <Tooltip />
+                        <Bar dataKey="count" fill="var(--primary)" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Run the sketch to inspect registers.</p>
+                )
+              ) : inspect ? (
                 <div className="overflow-x-auto">
                   <div
                     className="inline-grid gap-0.5 p-2 bg-border rounded"

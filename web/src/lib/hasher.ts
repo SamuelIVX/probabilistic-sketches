@@ -73,3 +73,16 @@ export interface HasherIdentity {
   seed: bigint;
   keyEncoding: string;
 }
+
+/** Throws if two hashers are not compatible for merging sketches. */
+export function requireCompatibleHashers(a: Hasher, b: Hasher): void {
+  if (!a.isCompatibleWith(b)) {
+    const ia = a.identity();
+    const ib = b.identity();
+    throw new Error(
+      `incompatible hashers: ${ia ? `${ia.algorithm}:v${ia.version}:seed=${ia.seed}` : "unknown"} vs ${
+        ib ? `${ib.algorithm}:v${ib.version}:seed=${ib.seed}` : "unknown"
+      }`,
+    );
+  }
+}

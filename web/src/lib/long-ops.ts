@@ -26,3 +26,17 @@ export function rotl(x: bigint, n: number): bigint {
   }
   return asLong((u << BigInt(k)) | (u >> BigInt(64 - k)));
 }
+
+/** Java {@code Long.numberOfLeadingZeros(x)} for a 64-bit value. */
+export function clz64(x: bigint): number {
+  const u = x & MASK64;
+  if (u === BigInt(0)) {
+    return 64;
+  }
+  const hi = Number((u >> BigInt(32)) & BigInt("0xffffffff"));
+  if (hi !== 0) {
+    return Math.clz32(hi);
+  }
+  const lo = Number(u & BigInt("0xffffffff"));
+  return 32 + Math.clz32(lo);
+}
