@@ -138,6 +138,21 @@ export default function Dashboard() {
     const hasher = new Murmur3_128(BigInt(streamSeed));
 
     if (isTdigest) {
+      if (streamCount === 0) {
+        setSketch(null);
+        setTdSeries([]);
+        setTdCentroids([]);
+        setTdCentroidCount(0);
+        setMeasuredError(0);
+        setPredictedError(0);
+        setDistinctCount(0);
+        setTotalIngested(0);
+        setSketchBytes(BigInt(0));
+        setExactBytes(BigInt(0));
+        setRunError("t-digest requires at least 1 item (N >= 1).");
+        return;
+      }
+
       const digest = new MergingDigest(tdCompression, SCALE_FUNCTIONS[tdScale]);
       const oracle = new QuantileOracle();
       const rng = new SplittableRandom(streamSeed);
@@ -333,6 +348,9 @@ export default function Dashboard() {
                     setHllSparse(false);
                     setHllSeries([]);
                     setHllHist([]);
+                    setTdSeries([]);
+                    setTdCentroids([]);
+                    setTdCentroidCount(0);
                     setDistinctCount(0);
                     setTotalIngested(0);
                     setMeasuredError(0);
@@ -382,9 +400,9 @@ export default function Dashboard() {
                     <Separator />
 
                     <div className="space-y-2">
-                      <Label>Scale function</Label>
+                      <Label htmlFor="td-scale">Scale function</Label>
                       <Select value={tdScale} onValueChange={(v) => setTdScale(v as ScaleChoice)}>
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger id="td-scale" className="w-full">
                           <SelectValue placeholder="Select scale" />
                         </SelectTrigger>
                         <SelectContent>
