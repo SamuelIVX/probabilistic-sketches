@@ -173,7 +173,7 @@ export class SequentialStream implements StreamSource {
  * SplittableRandom output for the same seed so Java and TS streams produce identical key
  * sequences.
  */
-class SplittableRandom {
+export class SplittableRandom {
   private static readonly GOLDEN_GAMMA = BigInt("0x9e3779b97f4a7c15");
 
   private seed: bigint;
