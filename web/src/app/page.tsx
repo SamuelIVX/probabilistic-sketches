@@ -266,7 +266,23 @@ export default function Dashboard() {
               <CardContent>
                 <Select
                   value={sketchType}
-                  onValueChange={(v) => setSketchType(v as SketchValue)}
+                  onValueChange={(v) => {
+                    const next = v as SketchValue;
+                    if (next === sketchType) return;
+                    setSketchType(next);
+                    setSketch(null);
+                    setHllEstimate(0);
+                    setHllSparse(false);
+                    setHllSeries([]);
+                    setHllHist([]);
+                    setDistinctCount(0);
+                    setTotalIngested(0);
+                    setMeasuredError(0);
+                    setPredictedError(0);
+                    setSketchBytes(BigInt(0));
+                    setExactBytes(BigInt(0));
+                    setRunError(null);
+                  }}
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select a sketch" />
