@@ -1,5 +1,7 @@
 # probabilistic-sketches
 
+**Live interactive dashboard:** [samuelivx.github.io/probabilistic-sketches](https://samuelivx.github.io/probabilistic-sketches/) — bit-exact TypeScript/Next.js port with real-time parameter tuning, error-vs-bound charts, and `PSK1`/JSON snapshot import & export (`web/`).
+
 ## The problem
 
 Counting unique users, tracking heavy hitters, computing tail latency, and checking set membership are easy when you can keep every item in memory. On a real stream, exact structures grow without bound. A `HashSet` holding 16,384 keys already retains 1.44 MB in Java. Under JMH, our exact quantile oracle (`QuantileOracle`, backed by a growable `double[]`) threw `OutOfMemoryError` in about two seconds.

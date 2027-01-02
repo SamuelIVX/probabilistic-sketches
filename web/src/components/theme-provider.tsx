@@ -11,13 +11,6 @@ type ThemeProviderProps = {
   storageKey?: string;
 };
 
-function getSystemTheme(): ResolvedTheme {
-  if (typeof window === "undefined") {
-    return "light";
-  }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function getStoredTheme(storageKey: string): Theme | null {
   if (typeof window === "undefined") {
     return null;
@@ -44,18 +37,21 @@ export function ThemeProvider({
 
   // Read browser preference only after mount so SSR and first client render match.
   React.useEffect(() => {
-    const stored = getStoredTheme(storageKey);
-    if (stored) {
-      setTheme(stored);
-    }
-    setSystemTheme(getSystemTheme());
-    setMounted(true);
-
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => {
       setSystemTheme(e.matches ? "dark" : "light");
     };
     mq.addEventListener("change", onChange);
+
+    queueMicrotask(() => {
+      const stored = getStoredTheme(storageKey);
+      if (stored) {
+        setTheme(stored);
+      }
+      setSystemTheme(mq.matches ? "dark" : "light");
+      setMounted(true);
+    });
+
     return () => mq.removeEventListener("change", onChange);
   }, [storageKey]);
 
