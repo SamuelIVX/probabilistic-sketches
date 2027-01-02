@@ -3,6 +3,7 @@
 import * as React from "react";
 
 type Theme = "light" | "dark" | "system";
+type ResolvedTheme = "light" | "dark";
 
 type ThemeProviderProps = {
   children: React.ReactNode;
@@ -10,7 +11,7 @@ type ThemeProviderProps = {
   storageKey?: string;
 };
 
-function getSystemTheme(): "light" | "dark" {
+function getSystemTheme(): ResolvedTheme {
   if (typeof window === "undefined") {
     return "light";
   }
@@ -38,43 +39,52 @@ export function ThemeProvider({
   storageKey = "sketch-theme",
 }: ThemeProviderProps) {
   const [theme, setTheme] = React.useState<Theme>(defaultTheme);
+  const [systemTheme, setSystemTheme] = React.useState<ResolvedTheme>("light");
+  const [mounted, setMounted] = React.useState(false);
 
-  const resolvedTheme = React.useMemo(() => {
+  // Read browser preference only after mount so SSR and first client render match.
+  React.useEffect(() => {
     const stored = getStoredTheme(storageKey);
     if (stored) {
-      return stored;
+      setTheme(stored);
     }
-    if (theme === "system") {
-      return getSystemTheme();
-    }
-    return theme;
-  }, [theme, storageKey, defaultTheme]);
+    setSystemTheme(getSystemTheme());
+    setMounted(true);
+
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setSystemTheme(e.matches ? "dark" : "light");
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [storageKey]);
+
+  const resolvedTheme: ResolvedTheme =
+    theme === "system" ? (mounted ? systemTheme : "light") : theme;
 
   React.useEffect(() => {
+    if (!mounted) {
+      return;
+    }
     const root = window.document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
     try {
-      window.localStorage.setItem(storageKey, resolvedTheme);
+      window.localStorage.setItem(storageKey, theme);
     } catch {
       // ignore
     }
-  }, [resolvedTheme, storageKey]);
+  }, [mounted, resolvedTheme, theme, storageKey]);
 
   const setThemeValue = (next: Theme) => {
     setTheme(next);
-    const root = window.document.documentElement;
-    root.classList.remove("light", "dark");
-    root.classList.add(next === "system" ? getSystemTheme() : next);
-    try {
-      window.localStorage.setItem(storageKey, next);
-    } catch {
-      // ignore
-    }
   };
 
   const toggle = () => {
-    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+    setTheme((prev) => {
+      const current = prev === "system" ? systemTheme : prev;
+      return current === "light" ? "dark" : "light";
+    });
   };
 
   return (
@@ -88,7 +98,7 @@ const ThemeContext = React.createContext<{
   theme: Theme;
   setTheme: (next: Theme) => void;
   toggle: () => void;
-  resolvedTheme: Theme;
+  resolvedTheme: ResolvedTheme;
 }>({
   theme: "system",
   setTheme: () => {},

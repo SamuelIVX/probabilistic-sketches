@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { Murmur3_128 } from "@/lib/murmur3-128";
 import { SequentialStream, UniformStream, ZipfianStream } from "@/lib/streams";
+import { XxHash64 } from "@/lib/xxhash64";
 
 function toBigInt(bytes: Uint8Array): bigint {
   let v = BigInt(0);
@@ -44,5 +46,40 @@ describe("Streams bit-exactness (Java golden vectors)", () => {
       BigInt(11),
       BigInt(12),
     ]);
+  });
+
+  it("UniformStream(seed=42, universe=8) power-of-two bound matches Java", () => {
+    expect(firstKeys(new UniformStream(42, 8), 5)).toEqual([
+      BigInt(5),
+      BigInt(3),
+      BigInt(2),
+      BigInt(4),
+      BigInt(2),
+    ]);
+  });
+
+  it("SequentialStream increments beyond MAX_SAFE_INTEGER as bigint", () => {
+    expect(firstKeys(new SequentialStream(9007199254740991), 4)).toEqual([
+      BigInt("9007199254740991"),
+      BigInt("9007199254740992"),
+      BigInt("9007199254740993"),
+      BigInt("9007199254740994"),
+    ]);
+  });
+
+  it("HasherIdentity preserves full 64-bit bigint seed", () => {
+    const s1 = BigInt("9007199254740992");
+    const s2 = BigInt("9007199254740993");
+    const m1 = new Murmur3_128(s1);
+    const m2 = new Murmur3_128(s2);
+    expect(m1.identity().seed).toBe(s1);
+    expect(m2.identity().seed).toBe(s2);
+    expect(m1.isCompatibleWith(m2)).toBe(false);
+
+    const x1 = new XxHash64(s1);
+    const x2 = new XxHash64(s2);
+    expect(x1.identity().seed).toBe(s1);
+    expect(x2.identity().seed).toBe(s2);
+    expect(x1.isCompatibleWith(x2)).toBe(false);
   });
 });

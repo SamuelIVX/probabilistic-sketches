@@ -70,6 +70,6 @@ export interface Hasher {
 export interface HasherIdentity {
   algorithm: string;
   version: number;
-  seed: number;
+  seed: bigint;
   keyEncoding: string;
 }

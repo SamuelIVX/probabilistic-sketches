@@ -62,6 +62,7 @@ export default function Dashboard() {
   const [predictedError, setPredictedError] = React.useState(0);
   const [sketchBytes, setSketchBytes] = React.useState(BigInt(0));
   const [exactBytes, setExactBytes] = React.useState(BigInt(0));
+  const [runError, setRunError] = React.useState<string | null>(null);
 
   const width = dims.width;
   const depth = dims.depth;
@@ -93,11 +94,22 @@ export default function Dashboard() {
     };
   }, [sketch]);
 
+  const MAX_ITEMS = 1_000_000;
+
   const handleRun = () => {
+    setRunError(null);
+    if (!Number.isSafeInteger(streamSeed)) {
+      setRunError("Seed must be a safe integer.");
+      return;
+    }
+    if (!Number.isSafeInteger(streamCount) || streamCount < 0 || streamCount > MAX_ITEMS) {
+      setRunError(`Items (N) must be an integer between 0 and ${MAX_ITEMS.toLocaleString()}.`);
+      return;
+    }
+
     // Build a fresh CMS sketch
     const hasher = new Murmur3_128(BigInt(streamSeed));
     const newSketch = new CountMinSketch(dims, hasher, topK, CmsBackend.LONG);
-    setSketch(newSketch);
 
     // Generate stream
     let stream: IterableIterator<Uint8Array>;
@@ -118,24 +130,23 @@ export default function Dashboard() {
       count++;
     }
 
-    // Compute error: max over-count across queried keys vs theoretical bound epsilon * N
+    // Compute exact max over-count across all distinct keys vs theoretical bound epsilon * N
     let maxMeasured = 0;
-    const sampleKeys = Array.from(exact.keys()).slice(0, 100);
-    for (const hex of sampleKeys) {
-      const keyBytes = hexToBytes(hex);
-      const est = Number(newSketch.estimateCount(keyBytes));
-      const act = exact.get(hex)!;
+    for (const [hex, act] of exact.entries()) {
+      const est = Number(newSketch.estimateCount(hexToBytes(hex)));
       const over = est - act;
       if (over > maxMeasured) maxMeasured = over;
     }
 
     const predicted = epsilon * streamCount;
+    setSketch(newSketch);
     setMeasuredError(maxMeasured);
     setPredictedError(predicted);
     setDistinctCount(exact.size);
     setTotalIngested(count);
     setSketchBytes(newSketch.sizeInBytes());
-    setExactBytes(BigInt(exact.size) * BigInt(8)); // exact oracle: 8 bytes per distinct entry
+    // Modeled baseline: 8-byte key + 8-byte frequency counter per distinct entry
+    setExactBytes(BigInt(exact.size) * BigInt(16));
   };
 
   return (
@@ -159,6 +170,14 @@ export default function Dashboard() {
           </Button>
         </div>
       </header>
+      {runError && (
+        <div
+          role="alert"
+          className="px-6 py-2 text-xs border-b border-border bg-destructive/10 text-destructive"
+        >
+          {runError}
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Left: Controls */}
@@ -252,9 +271,9 @@ export default function Dashboard() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-2">
-                  <Label>Source</Label>
+                  <Label htmlFor="stream-source">Source</Label>
                   <Select value={streamType} onValueChange={(v) => setStreamType(v as StreamSourceType)}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger id="stream-source" className="w-full">
                       <SelectValue placeholder="Select source" />
                     </SelectTrigger>
                     <SelectContent>
@@ -266,20 +285,26 @@ export default function Dashboard() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Items (N)</Label>
+                  <Label htmlFor="stream-count">Items (N)</Label>
                   <Input
+                    id="stream-count"
                     type="number"
+                    min={0}
+                    max={MAX_ITEMS}
+                    step={1}
                     value={streamCount}
-                    onChange={(e) => setStreamCount(Number(e.target.value) || 0)}
+                    onChange={(e) => setStreamCount(Number(e.target.value))}
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Seed</Label>
+                  <Label htmlFor="stream-seed">Seed</Label>
                   <Input
+                    id="stream-seed"
                     type="number"
+                    step={1}
                     value={streamSeed}
-                    onChange={(e) => setStreamSeed(Number(e.target.value) || 0)}
+                    onChange={(e) => setStreamSeed(Number(e.target.value))}
                   />
                 </div>
 
@@ -338,7 +363,7 @@ export default function Dashboard() {
                 <div>
                   <CardTitle>Memory vs Exact Baseline</CardTitle>
                   <CardDescription>
-                    Sketch footprint vs HashMap exact storage
+                    Modeled sketch vs key+counter baseline (16 B/distinct)
                   </CardDescription>
                 </div>
               </CardHeader>

@@ -88,7 +88,7 @@ export class XxHash64 implements Hasher {
     return {
       algorithm: "xxhash64",
       version: 1,
-      seed: Number(this.seed),
+      seed: this.seed,
       keyEncoding: "le-blocks-be-long",
     };
   }

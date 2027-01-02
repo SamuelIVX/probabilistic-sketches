@@ -156,9 +156,10 @@ export class SequentialStream implements StreamSource {
       throw new Error("n must be non-negative: " + n);
     }
     let remaining = n;
-    let current = this._start;
+    let current = BigInt(this._start);
     while (remaining-- > 0) {
-      yield LongCodec.toBytes(BigInt(current++));
+      yield LongCodec.toBytes(current);
+      current = current + BigInt(1);
     }
   }
 
@@ -200,7 +201,7 @@ class SplittableRandom {
     }
     const m = bound - BigInt(1);
     if ((bound & m) === BigInt(0)) {
-      return ushr(this.nextLong64(), 1) & m;
+      return this.nextLong64() & m;
     }
     let u = ushr(this.nextLong64(), 1);
     let v = u % bound;

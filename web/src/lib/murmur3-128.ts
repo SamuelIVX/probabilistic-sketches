@@ -149,7 +149,7 @@ export class Murmur3_128 implements Hasher {
     return {
       algorithm: "murmur3_128",
       version: 1,
-      seed: Number(this.seed),
+      seed: this.seed,
       keyEncoding: "le-blocks-be-long",
     };
   }
