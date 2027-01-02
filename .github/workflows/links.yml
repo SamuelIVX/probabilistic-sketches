@@ -1,0 +1,21 @@
+name: Link Checker
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: links-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    uses: SamuelIVX/workflows/.github/workflows/link-checker.yml@1773994fe354f1ac215a9e12c7d59903b9d26195
