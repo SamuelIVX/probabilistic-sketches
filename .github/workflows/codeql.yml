@@ -1,0 +1,34 @@
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  java:
+    name: CodeQL (Java)
+    uses: SamuelIVX/workflows/.github/workflows/codeql.yml@d6cc11370b61cc2e24c81a666cac144d4b03e025 # v1.0.2
+    with:
+      language: java-kotlin
+
+  typescript:
+    name: CodeQL (JS/TS)
+    uses: SamuelIVX/workflows/.github/workflows/codeql.yml@d6cc11370b61cc2e24c81a666cac144d4b03e025 # v1.0.2
+    with:
+      language: javascript-typescript
